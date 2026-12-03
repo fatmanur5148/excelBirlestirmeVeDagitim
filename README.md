@@ -11,11 +11,6 @@ Excel malzeme listesini, Excel zimmet şablonuna takım bazında aktarır.
 | `fonts/` | PDF için Türkçe karakterli font (GitHub'a yüklenmelidir) |
 | `REVIZYON_REHBERI.md` | Nerede ne değiştirilir, Durum filtresi nasıl açılır |
 
-## GitHub ve web üzerinde yayınlama
-1. Bu klasörün içeriğini GitHub deposunun kök dizinine yükleyin.
-2. https://share.streamlit.io/ adresinden GitHub hesabınızı bağlayın.
-3. Depoyu, branch'i ve ana dosya olarak `app.py` dosyasını seçip Deploy edin.
-
 ## Yerel çalıştırma
 ```bash
 pip install -r requirements.txt

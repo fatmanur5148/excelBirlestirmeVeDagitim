@@ -46,8 +46,8 @@ FIELD_ALIASES = {
 }
 ## >>> DURUM-FİLTRESİ [ADIM 1/3] — zimmet_core.py (yorumu kaldırmak için satırları seçip Ctrl+/ )
 ## Durum sütunu eşleştirme listesine eklenir; arayüzde "Durum (isteğe bağlı)" kutusu görünür.
-# OPTIONAL_FIELDS.append("Durum")
-# FIELD_ALIASES["Durum"] = ["durum", "talep durumu", "status"]
+OPTIONAL_FIELDS.append("Durum")
+FIELD_ALIASES["Durum"] = ["durum", "talep durumu", "status"]
 ## <<< DURUM-FİLTRESİ [ADIM 1/3] SONU
 
 # Bu alanlarda yanlış öneri riski yüksek olduğundan eşik daha sıkıdır.
@@ -631,12 +631,10 @@ def make_pdf_zip(teams, mapping, title="ZİMMET FORMU", per_page=16, overrides=N
 ##         Durum "Satın almada"     -> forma EKLENMEZ
 ##         Başka bir değer          -> DIGER_DURUMLAR_EKLENSIN sabitine göre (varsayılan: eklenmez)
 ## Yorumu kaldırmak için: aşağıdaki satırları seçip Ctrl+/ (VS Code) tuşuna basın.
-#
 DIGER_DURUMLAR_EKLENSIN = True
-#
-#
+
 def filter_by_status(df, status_col):
-#     """(süzülmüş df, bilgi sözlüğü) döndürür. status_col None ise hiçbir şeyi süzmez."""
+     """(süzülmüş df, bilgi sözlüğü) döndürür. status_col None ise hiçbir şeyi süzmez."""
      info = {"excluded": 0, "unknown": []}
      if not status_col or status_col not in df.columns:
          return df, info
