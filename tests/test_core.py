@@ -1,0 +1,149 @@
+import io, sys, zipfile
+sys.path.insert(0, ".")
+import pandas as pd
+from openpyxl import Workbook, load_workbook
+from openpyxl.drawing.image import Image as XLImage
+from openpyxl.styles import Border, Side
+from PIL import Image
+import zimmet_core as zc
+
+def build_template():
+    wb = Workbook(); ws = wb.active; ws.title = "Zimmet"
+    ws.merge_cells("A1:H1"); ws["A1"] = "ZİMMET FORMU - {{competition}} ({{page}}/{{pages}})"
+    ws["F2"] = "Takım Adı"; ws.merge_cells("G2:H2")
+    ws["F3"] = "Takım ID";  ws.merge_cells("G3:H3")
+    ws["F4"] = "Yetkili Kimlik"; ws.merge_cells("G4:H4")
+    ws["F5"] = "Kaptan"; ws.merge_cells("G5:H5")
+    ws["A6"] = "Not: {{captain}} / {{authority_id}}"
+    for col, t in zip("ABDG", ["Sıra No", "Ürün Liste No", "Ürün Adı", "Adet"]): ws[f"{col}8"] = t
+    ws.merge_cells("D8:F8")
+    thin = Side(style="thin")
+    for r in range(9, 25):
+        ws.merge_cells(f"D{r}:F{r}")
+        for col in "BDG": ws[f"{col}{r}"].border = Border(top=thin, bottom=thin, left=thin, right=thin)
+    ws["B9"] = "ÖRNEK"; ws["D9"] = "ÖRNEK ÜRÜN"; ws["G9"] = 99
+    ws["B27"] = "Teslim Eden İmza"; ws["F27"] = "Teslim Alan İmza"
+    buf = io.BytesIO(); Image.new("RGB", (40, 20), "red").save(buf, "PNG"); buf.seek(0)
+    ws.add_image(XLImage(buf), "A28")
+    ws.print_area = "A1:H30"
+    out = io.BytesIO(); wb.save(out); return out.getvalue()
+
+def build_source():
+    rows = []
+    for i in range(3):   rows.append(["T-001", "Alfa", "Robotik", "Yarışma X", f"Ürün {i}", "http://l", 2 + i, f"TLP-{100+i}", "Stokta"])
+    for i in range(20):  rows.append(["T-002", "Beta", "Robotik", "Yarışma X", f"Malzeme {i}", "http://l", 1, f"TLP-{200+i}", None])
+    rows.append([None, None, None, None, "Boş ID satırı", "", 1, "TLP-999", None])
+    rows.append([5.0, "Gama", "Drone", "Yarışma X", "Tek ürün", "", 4.0, "TLP-300", "Satın almada"])
+    rows.append([5.0, "Gama", "Drone", "Yarışma X", "İkinci ürün", "", 1, "TLP-301", "Satın almada"])
+    df = pd.DataFrame(rows, columns=["Takım ID", "Takım adı", "Kategori adı", "Yarışma adı", "Ürün adı", "Ürün linki", "Miktar", "Talep ID", "Durum"])
+    df["Yetkili Kimlik"] = [("12345678901" if r == "T-001" else None) for r in df["Takım ID"]]
+    df["Kaptan"] = [("Ali Kaptan" if r == "T-001" else None) for r in df["Takım ID"]]
+    return df
+
+def test_mapping_no_false_id():
+    m = zc.suggest_mapping(build_source().columns)
+    assert m["Takım ID"][1] == "Takım ID" and m["Takım Adı"][1] == "Takım adı"
+    assert m["Ürün Adı"][1] == "Ürün adı" and m["Miktar"][1] == "Miktar"
+    assert m["Ürün Liste No"][1] == "Talep ID"   # Ürün Liste No <- Talep ID; "Ürün linki" seçilmemeli
+    assert m["Takım ID"][1] == "Takım ID"
+
+def test_layout_detect():
+    ws = load_workbook(io.BytesIO(build_template()))["Zimmet"]
+    l = zc.detect_layout(ws)
+    assert (l["col_no"], l["col_id"], l["col_name"], l["col_qty"], l["start_row"]) == ("A", "B", "D", "G", 9)
+    assert l["team_name_cell"] == "I2" or l["team_name_cell"] == "G2"
+
+def run(fill=False):
+    src = build_source(); m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
+    df = zc.prepare_frame(src, m["Takım ID"], fill); groups = list(df.groupby("_team_id", sort=False))
+    layout = dict(zc.DEFAULT_LAYOUT)
+    data, w = zc.make_workbook(build_template(), "Zimmet", groups, m, layout)
+    return groups, m, layout, data, w
+
+def test_workbook():
+    groups, m, layout, data, w = run()
+    wb = load_workbook(io.BytesIO(data))
+    assert wb.sheetnames == ["T-001", "T-002", "T-002 (2)", "5"], wb.sheetnames
+    a, b, b2, g = (wb[n] for n in wb.sheetnames)
+    assert a["G2"].value == "Alfa" and a["G3"].value == "T-001"
+    assert [a[f"D{r}"].value for r in (9, 10, 11, 12)] == ["Ürün 0", "Ürün 1", "Ürün 2", None]
+    assert a["G9"].value == 2 and a["B9"].value == "TLP-100"     # örnek içerik temizlendi, ürün liste no = Talep ID
+    assert [a[f"A{r}"].value for r in (9, 10, 11, 12)] == [1, 2, 3, None]   # sıra no 1,2,3...
+    assert b2["A9"].value == 17 and b2["A12"].value == 20        # devam sayfasında numara kesintisiz sürer
+    assert a["A1"].value == "ZİMMET FORMU - Yarışma X (1/1)"
+    assert b["D24"].value == "Malzeme 15" and b2["D9"].value == "Malzeme 16" and b2["D12"].value == "Malzeme 19" and b2["D13"].value is None
+    assert b2["A1"].value.endswith("(2/2)")
+    assert g["G9"].value == 4 and g["G3"].value == "5"            # 5.0 -> "5", 4.0 -> 4
+    assert a["B27"].value == "Teslim Eden İmza"                  # imza alanı korundu
+    assert len(a._images) == 1 and len(b2._images) == 1          # logo her sayfada
+    assert "D9:F9" in {str(r) for r in a.merged_cells.ranges}
+    assert any("T-002" in x for x in w)
+    # 2. takım sayfasında 1. takımın verisi sızmamalı
+    assert all("Ürün" not in str(b[f"D{r}"].value) for r in range(9, 25))
+
+def test_filldown():
+    groups, *_ = run(fill=True)
+    assert dict((g, len(r)) for g, r in groups)["T-002"] == 21
+
+def test_zip():
+    groups, m, layout, *_ = run()
+    data, _ = zc.make_zip(build_template(), "Zimmet", groups, m, layout)
+    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert sorted(names) == ["5.xlsx", "T-001.xlsx", "T-002.xlsx"]
+
+
+def test_pdf():
+    import subprocess, tempfile, os
+    src = build_source(); m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
+    df = zc.prepare_frame(src, m["Takım ID"]); groups = list(df.groupby("_team_id", sort=False))
+    data, w = zc.make_pdf(groups, m)
+    assert data[:4] == b"%PDF"
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f: f.write(data)
+    txt = subprocess.run(["pdftotext", "-layout", f.name, "-"], capture_output=True, text=True).stdout
+    os.unlink(f.name)
+    assert "ZİMMET FORMU" in txt and "Yarışma X" in txt and "TLP-100" in txt and "Malzeme 19" in txt
+    assert "Sayfa 1" in txt and "Takım: T-002" in txt
+    z, _ = zc.make_pdf_zip(groups, m)
+    assert sorted(zipfile.ZipFile(io.BytesIO(z)).namelist()) == ["5.pdf", "T-001.pdf", "T-002.pdf"]
+
+
+def test_authority_captain_excel():
+    groups, m, layout, data, w = run()
+    assert m["Yetkili Kimlik"] == "Yetkili Kimlik" and m["Kaptan"] == "Kaptan"
+    l = zc.detect_layout(load_workbook(io.BytesIO(build_template()))["Zimmet"])
+    assert l["authority_cell"] == "I4" or l["authority_cell"] == "G4"
+    layout = dict(zc.DEFAULT_LAYOUT, authority_cell="G4", captain_cell="G5")
+    ov = {"T-002": {"authority_id": "99999999999", "captain": "Veli Kaptan"}}
+    data, _ = zc.make_workbook(build_template(), "Zimmet", groups, m, layout, ov)
+    wb = load_workbook(io.BytesIO(data))
+    assert wb["T-001"]["G4"].value == 12345678901 or wb["T-001"]["G4"].value == "12345678901"   # Excel'den
+    assert wb["T-001"]["G5"].value == "Ali Kaptan"
+    assert wb["T-002"]["G4"].value == "99999999999" and wb["T-002"]["G5"].value == "Veli Kaptan"   # elle yazılan
+    assert wb["T-002 (2)"]["G5"].value == "Veli Kaptan"          # devam sayfasında da var
+    assert wb["T-001"]["A6"].value == "Not: Ali Kaptan / 12345678901"   # yer tutucular
+    assert zc.template_placeholders(load_workbook(io.BytesIO(build_template()))["Zimmet"]) >= {"captain", "authority_id"}
+
+def test_pdf_16_per_page():
+    import subprocess, tempfile, os
+    src = build_source(); m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
+    df = zc.prepare_frame(src, m["Takım ID"]); groups = list(df.groupby("_team_id", sort=False))
+    def pdf_text(data):
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f: f.write(data)
+        info = subprocess.run(["pdfinfo", f.name], capture_output=True, text=True).stdout
+        pages = int([x for x in info.splitlines() if x.startswith("Pages")][0].split()[1])
+        texts = [subprocess.run(["pdftotext", "-layout", "-f", str(i), "-l", str(i), f.name, "-"], capture_output=True, text=True).stdout for i in range(1, pages + 1)]
+        os.unlink(f.name); return pages, texts
+    ov = {"T-002": {"authority_id": "99999999999", "captain": "Veli Kaptan"}}
+    pages, texts = pdf_text(zc.make_pdf(groups, m, per_page=16, overrides=ov)[0])
+    assert pages == 4, pages                       # T-001:1, T-002:2 (20 ürün), 5:1
+    assert "Ali Kaptan" in texts[0] and "12345678901" in texts[0]
+    assert "Veli Kaptan" in texts[1] and "Veli Kaptan" in texts[2]
+    assert "Sayfa 1/2" in texts[1] and "Sayfa 2/2" in texts[2] and "Sayfa 1/1" in texts[0]
+    assert "Malzeme 15" in texts[1] and "Malzeme 16" not in texts[1] and "Malzeme 16" in texts[2]
+    assert "17" in texts[2]                         # sıra no devam ediyor
+    # uzun ürün adı olsa da 16 satır tek sayfaya sığmalı
+    long = pd.DataFrame({"Takım ID": ["L"] * 16, "Takım adı": ["Uzun"] * 16, "Ürün adı": ["Çok uzun ürün adı " * 8 + str(i) for i in range(16)], "Miktar": [1] * 16})
+    mm = {"Takım ID": "Takım ID", "Takım Adı": "Takım adı", "Ürün Adı": "Ürün adı", "Miktar": "Miktar"}
+    lg = list(zc.prepare_frame(long, "Takım ID").groupby("_team_id"))
+    pages, _ = pdf_text(zc.make_pdf(lg, mm, per_page=16)[0])
+    assert pages == 1, pages
