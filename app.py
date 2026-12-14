@@ -64,21 +64,15 @@ suggestions = zc.suggest_mapping(df.columns)
 options = ["— Eşleştirme yok —"] + list(df.columns)
 mapping = {}
 cols = st.columns(2)
-for i, field in enumerate(zc.REQUIRED_FIELDS + zc.OPTIONAL_FIELDS):
+for i, field in enumerate(zc.FIELDS):
     score, suggestion = suggestions[field]
     default = options.index(suggestion) if suggestion in options else 0
-    required = field in zc.REQUIRED_FIELDS
     with cols[i % 2]:
         chosen = st.selectbox(
-            field + (" *" if required else " (isteğe bağlı)"), options, index=default,
-            key=f"map_{source_sheet}_{field}",
+            field, options, index=default, key=f"map_{source_sheet}_{field}",
             help=f"Otomatik eşleşme güveni: %{round(score * 100)}")
     mapping[field] = None if chosen == options[0] else chosen
 
-missing = [f for f in zc.REQUIRED_FIELDS if not mapping.get(f)]
-if missing:
-    st.error("Devam etmek için şu alanları eşleştirin: " + ", ".join(missing))
-    st.stop()
 if len({v for v in mapping.values() if v}) < len([v for v in mapping.values() if v]):
     st.warning("Aynı Excel sütunu birden fazla alana eşleştirilmiş; lütfen kontrol edin.")
 
@@ -94,6 +88,10 @@ with st.expander("Şablon yerleşimi (gelişmiş)"):
     layout["team_name_cell"] = l1.text_input("Takım adı hücresi", layout["team_name_cell"], key=f"a_{key}")
     layout["team_id_cell"] = l2.text_input("Takım ID hücresi", layout["team_id_cell"], key=f"b_{key}")
     layout["start_row"] = l3.number_input("İlk ürün satırı", 1, 500, int(layout["start_row"]), key=f"c_{key}")
+    f1, f2 = st.columns(2)
+    layout["file_id_cell"] = f1.text_input("Dosya ID hücresi", layout["file_id_cell"], key=f"k_{key}",
+                                           help="Boşsa ve şablonda yeri yoksa Takım ID'nin altına eklenir.")
+    layout["col_file"] = f2.text_input("Dosya ID sütunu (ürün tablosunda varsa)", layout["col_file"], key=f"m_{key}")
     l4, l5, l6, l7, l8 = st.columns(5)
     layout["capacity"] = l4.number_input("Sayfadaki ürün satırı", 1, 200, int(layout["capacity"]), key=f"d_{key}")
     layout["col_no"] = l5.text_input("Sıra No sütunu", layout["col_no"], key=f"h_{key}",
@@ -106,7 +104,7 @@ with st.expander("Şablon yerleşimi (gelişmiş)"):
                                              help="Boş bırakırsanız hücreye yazılmaz (yer tutucu kullanabilirsiniz).")
     layout["captain_cell"] = l10.text_input("Kaptan hücresi", layout["captain_cell"], key=f"j_{key}",
                                             help="Boş bırakırsanız hücreye yazılmaz (yer tutucu kullanabilirsiniz).")
-    st.caption("Şablonda `{{team_id}}`, `{{team_name}}`, `{{category}}`, `{{competition}}`, `{{authority_id}}`, "
+    st.caption("Şablonda `{{team_id}}`, `{{dosya_id}}`, `{{team_name}}`, `{{category}}`, `{{competition}}`, `{{authority_id}}`, "
                "`{{captain}}`, `{{page}}`, `{{pages}}` yer tutucuları da kullanılabilir.")
 layout_errors = zc.validate_layout(layout)
 if layout_errors:
@@ -114,27 +112,22 @@ if layout_errors:
     st.stop()
 
 # ------------------------------------------------------------ 3. Önizleme
-df = zc.prepare_frame(df, mapping["Takım ID"], fill_down)
+df = zc.prepare_frame(df, mapping["Takım ID"], fill_down, mapping["Dosya ID"], mapping["Takım Adı"])
 
-# ------------------------------------------------------------ Durum filtresi
-# zimmet_core.py içinde filter_by_status() fonksiyonu bulunmalıdır.
-if mapping.get("Durum"):
-    df, status_info = zc.filter_by_status(df, mapping["Durum"])
-    if status_info.get("excluded", 0):
-        st.info(
-            f"Durum filtresi: {status_info['excluded']} satır forma eklenmedi "
-            "(Durum boş veya 'Stokta' olanlar eklenir, 'Satın almada' olanlar eklenmez)."
-        )
-    if status_info.get("unknown"):
-        st.warning(
-            "Tanınmayan durum değerleri bulundu: "
-            + ", ".join(status_info["unknown"])
-            + ". Bu satırların dahil edilmesi zimmet_core.py içindeki "
-            "DIGER_DURUMLAR_EKLENSIN ayarına bağlıdır."
-        )
+## >>> DURUM-FİLTRESİ [ADIM 3/3] — app.py  (SONRAKİ GELİŞTİRME; şimdilik yorumda)
+## Bu blok, zimmet_core.py içindeki ADIM 1 ve ADIM 2 açıldıktan sonra açılmalıdır.
+# df, status_info = zc.filter_by_status(df, mapping.get("Durum"))
+# if mapping.get("Durum"):
+#     st.info(f"Durum filtresi: {status_info['excluded']} satır forma eklenmedi "
+#             "(Durum boş veya 'Stokta' olanlar eklenir, 'Satın almada' olanlar eklenmez).")
+# if status_info["unknown"]:
+#     st.warning("Tanınmayan durum değerleri bulundu: " + ", ".join(status_info["unknown"])
+#                + ". Bu satırların eklenip eklenmeyeceği zimmet_core.py içindeki "
+#                  "DIGER_DURUMLAR_EKLENSIN sabitine bağlıdır.")
+## <<< DURUM-FİLTRESİ [ADIM 3/3] SONU
 groups = list(df.groupby("_team_id", sort=False))
 if not groups:
-    st.warning("Takım ID sütununda dolu değer bulunamadı.")
+    st.warning("Seçilen sayfada veri bulunamadı.")
     st.stop()
 
 st.subheader("3. Eşleşen veriyi önizleyin")
@@ -142,8 +135,9 @@ cap = int(layout["capacity"])
 summary = []
 for team_id, rows in groups:
     n_items = len(zc.extract_items(rows, mapping))
-    summary.append({"Takım ID": team_id,
-                    "Takım Adı": zc._first_value(rows, mapping["Takım Adı"]),
+    summary.append({"Takım": team_id,
+                    "Takım Adı": zc._first_value(rows, mapping.get("Takım Adı")),
+                    "Dosya ID": zc._all_values(rows, mapping.get("Dosya ID")),
                     "Ürün satırı": n_items,
                     "Sayfa": max(1, -(-n_items // cap))})
 summary_df = pd.DataFrame(summary)
@@ -152,7 +146,7 @@ a.metric("Takım sayısı", len(groups))
 b.metric("Toplam ürün satırı", int(summary_df["Ürün satırı"].sum()))
 c.metric("Üretilecek sayfa", int(summary_df["Sayfa"].sum()))
 st.dataframe(summary_df, width="stretch", hide_index=True)
-st.dataframe(df.drop(columns=["_team_id"]).head(12), width="stretch", hide_index=True)
+st.dataframe(df.drop(columns=["_team_id", "_real_id"]).head(12), width="stretch", hide_index=True)
 
 # ------------------------------------------------------------ Yetkili Kimlik ve Kaptan
 st.subheader("Yetkili Kimlik ve Kaptan bilgileri")

@@ -55,7 +55,7 @@ def test_layout_detect():
 
 def run(fill=False):
     src = build_source(); m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
-    df = zc.prepare_frame(src, m["Takım ID"], fill); groups = list(df.groupby("_team_id", sort=False))
+    df = zc.prepare_frame(src, m["Takım ID"], fill, m["Dosya ID"], m["Takım Adı"]); groups = list(df.groupby("_team_id", sort=False))
     layout = dict(zc.DEFAULT_LAYOUT)
     data, w = zc.make_workbook(build_template(), "Zimmet", groups, m, layout)
     return groups, m, layout, data, w
@@ -63,8 +63,8 @@ def run(fill=False):
 def test_workbook():
     groups, m, layout, data, w = run()
     wb = load_workbook(io.BytesIO(data))
-    assert wb.sheetnames == ["T-001", "T-002", "T-002 (2)", "5"], wb.sheetnames
-    a, b, b2, g = (wb[n] for n in wb.sheetnames)
+    assert wb.sheetnames == ["T-001", "T-002", "T-002 (2)", "Takımsız", "5"], wb.sheetnames
+    a, b, b2, g = (wb[n] for n in ["T-001", "T-002", "T-002 (2)", "5"])
     assert a["G2"].value == "Alfa" and a["G3"].value == "T-001"
     assert [a[f"D{r}"].value for r in (9, 10, 11, 12)] == ["Ürün 0", "Ürün 1", "Ürün 2", None]
     assert a["G9"].value == 2 and a["B9"].value == "TLP-100"     # örnek içerik temizlendi, ürün liste no = Talep ID
@@ -89,7 +89,7 @@ def test_zip():
     groups, m, layout, *_ = run()
     data, _ = zc.make_zip(build_template(), "Zimmet", groups, m, layout)
     names = zipfile.ZipFile(io.BytesIO(data)).namelist()
-    assert sorted(names) == ["5.xlsx", "T-001.xlsx", "T-002.xlsx"]
+    assert sorted(names) == ["5.xlsx", "T-001.xlsx", "T-002.xlsx", "Takımsız.xlsx"]
 
 
 def test_pdf():
@@ -104,7 +104,7 @@ def test_pdf():
     assert "ZİMMET FORMU" in txt and "Yarışma X" in txt and "TLP-100" in txt and "Malzeme 19" in txt
     assert "Sayfa 1" in txt and "Takım: T-002" in txt
     z, _ = zc.make_pdf_zip(groups, m)
-    assert sorted(zipfile.ZipFile(io.BytesIO(z)).namelist()) == ["5.pdf", "T-001.pdf", "T-002.pdf"]
+    assert sorted(zipfile.ZipFile(io.BytesIO(z)).namelist()) == ["5.pdf", "T-001.pdf", "T-002.pdf", "Takımsız.pdf"]
 
 
 def test_authority_captain_excel():
@@ -135,7 +135,7 @@ def test_pdf_16_per_page():
         os.unlink(f.name); return pages, texts
     ov = {"T-002": {"authority_id": "99999999999", "captain": "Veli Kaptan"}}
     pages, texts = pdf_text(zc.make_pdf(groups, m, per_page=16, overrides=ov)[0])
-    assert pages == 4, pages                       # T-001:1, T-002:2 (20 ürün), 5:1
+    assert pages == 5, pages                       # T-001:1, T-002:2 (20 ürün), Takımsız:1, 5:1
     assert "Ali Kaptan" in texts[0] and "12345678901" in texts[0]
     assert "Veli Kaptan" in texts[1] and "Veli Kaptan" in texts[2]
     assert "Sayfa 1/2" in texts[1] and "Sayfa 2/2" in texts[2] and "Sayfa 1/1" in texts[0]
@@ -147,3 +147,23 @@ def test_pdf_16_per_page():
     lg = list(zc.prepare_frame(long, "Takım ID").groupby("_team_id"))
     pages, _ = pdf_text(zc.make_pdf(lg, mm, per_page=16)[0])
     assert pages == 1, pages
+
+
+def test_file_id_from_formid():
+    src = build_source(); src["formid"] = ["F-" + str(t) for t in src["Takım ID"]]
+    m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
+    assert m["Dosya ID"] == "formid"
+    groups = list(zc.prepare_frame(src, m["Takım ID"], False, m["Dosya ID"]).groupby("_team_id", sort=False))
+    tpl = build_template()
+    layout = zc.detect_layout(load_workbook(io.BytesIO(tpl))["Zimmet"])
+    layout.update(authority_cell="G4", captain_cell="G5")
+    ws = load_workbook(io.BytesIO(zc.make_workbook(tpl, "Zimmet", groups, m, layout)[0]))["T-001"]
+    assert ws["F6"].value == "Dosya ID" and ws["G6"].value == "F-T-001"   # boş satıra eklendi
+    assert ws["G3"].value == "T-001" and ws["G5"].value == "Ali Kaptan"
+
+def test_nothing_required():
+    src = build_source()
+    m = {k: None for k in zc.FIELDS}
+    groups = list(zc.prepare_frame(src).groupby("_team_id", sort=False))
+    data, _ = zc.make_workbook(build_template(), "Zimmet", groups, m, dict(zc.DEFAULT_LAYOUT))
+    assert load_workbook(io.BytesIO(data))["Takımsız"]["G3"].value in (None, "")

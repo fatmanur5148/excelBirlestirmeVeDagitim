@@ -11,6 +11,11 @@ Excel malzeme listesini, Excel zimmet şablonuna takım bazında aktarır.
 | `fonts/` | PDF için Türkçe karakterli font (GitHub'a yüklenmelidir) |
 | `REVIZYON_REHBERI.md` | Nerede ne değiştirilir, Durum filtresi nasıl açılır |
 
+## GitHub ve web üzerinde yayınlama
+1. Bu klasörün içeriğini GitHub deposunun kök dizinine yükleyin.
+2. https://share.streamlit.io/ adresinden GitHub hesabınızı bağlayın.
+3. Depoyu, branch'i ve ana dosya olarak `app.py` dosyasını seçip Deploy edin.
+
 ## Yerel çalıştırma
 ```bash
 pip install -r requirements.txt
@@ -19,6 +24,8 @@ pytest tests        # isteğe bağlı: testler
 ```
 
 ## Özellikler
+- Hiçbir sütun eşleşmesi zorunlu değildir; eşleşmeyen alan boş kalır. Takım ID'si olmayan satırlar Dosya ID veya Takım Adı ile gruplanır.
+- **Dosya ID** kaynaktaki `formid` sütunuyla otomatik eşleşir. Şablonda yeri yoksa Takım ID'nin altına eklenir.
 - Çıktı türü: **Excel** veya **PDF**; ayrıca tek dosya ya da her takım için ayrı dosya (ZIP).
 - Her sayfada **16 ürün** (ayarlanabilir); fazlası sonraki sayfaya geçer. Excel ve PDF aynı kuralı kullanır.
 - **Yetkili Kimlik** ve **Kaptan** malzeme listesinden alınır; yoksa arayüzdeki tabloya yazılır ve forma işlenir.

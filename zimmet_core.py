@@ -29,10 +29,11 @@ def norm(value):
     return re.sub(r"[^a-z0-9]+", "", value)
 
 
-REQUIRED_FIELDS = ["Takım ID", "Takım Adı", "Ürün Adı", "Miktar"]
-OPTIONAL_FIELDS = ["Ürün Liste No", "Kategori Adı", "Yarışma Adı", "Yetkili Kimlik", "Kaptan"]
+# Hiçbir alan zorunlu değildir; eşleşmeyen alan formda boş kalır.
+FIELDS = ["Takım ID", "Dosya ID", "Takım Adı", "Ürün Adı", "Miktar", "Ürün Liste No", "Kategori Adı", "Yarışma Adı", "Yetkili Kimlik", "Kaptan"]
 
 FIELD_ALIASES = {
+    "Dosya ID": ["formid", "form id", "dosya id", "dosya no"],
     "Takım ID": ["takim id", "takim kodu", "team id", "takim no"],
     "Takım Adı": ["takim adi", "takim", "ekip adi", "team name"],
     "Ürün Adı": ["urun adi", "malzeme adi", "urun", "malzeme", "product name"],
@@ -46,18 +47,23 @@ FIELD_ALIASES = {
 }
 ## >>> DURUM-FİLTRESİ [ADIM 1/3] — zimmet_core.py (yorumu kaldırmak için satırları seçip Ctrl+/ )
 ## Durum sütunu eşleştirme listesine eklenir; arayüzde "Durum (isteğe bağlı)" kutusu görünür.
-OPTIONAL_FIELDS.append("Durum")
-FIELD_ALIASES["Durum"] = ["durum", "talep durumu", "status"]
+# FIELDS.append("Durum")
+# FIELD_ALIASES["Durum"] = ["durum", "talep durumu", "status"]
 ## <<< DURUM-FİLTRESİ [ADIM 1/3] SONU
 
 # Bu alanlarda yanlış öneri riski yüksek olduğundan eşik daha sıkıdır.
-FUZZY_THRESHOLD = {"Ürün Liste No": 0.85}
+FUZZY_THRESHOLD = {"Ürün Liste No": 0.85, "Dosya ID": 0.85}
 DEFAULT_THRESHOLD = 0.75
 
 
 def best_match(target, columns, taken=()):
     """(skor, sütun) döndürür. Önce birebir eşleşme, sonra benzerlik aranır."""
     aliases = [norm(target)] + [norm(a) for a in FIELD_ALIASES.get(target, [])]
+    # Dosya ID için "formid" sütunu varsa her zaman önceliklidir.
+    if target == "Dosya ID":
+        for col in columns:
+            if col not in taken and norm(col) == "formid":
+                return (1.0, col)
     scored = []
     for col in columns:
         if col in taken:
@@ -77,12 +83,12 @@ def suggest_mapping(columns):
     columns = list(columns)
     taken, result = set(), {}
     # Birebir eşleşmeler önce dağıtılır.
-    for field in REQUIRED_FIELDS + OPTIONAL_FIELDS:
+    for field in FIELDS:
         score, col = best_match(field, columns, taken)
         result[field] = (score, col)
         if col is not None and score == 1.0:
             taken.add(col)
-    for field in REQUIRED_FIELDS + OPTIONAL_FIELDS:
+    for field in FIELDS:
         score, col = result[field]
         if col is None or score == 1.0:
             continue
@@ -112,27 +118,37 @@ def clean(value):
     return value
 
 
-def prepare_frame(df, team_id_col, fill_down=False):
-    """Boş satırları atar, Takım ID'yi metne çevirir ve '_team_id' sütunu ekler."""
+def prepare_frame(df, team_id_col=None, fill_down=False, file_id_col=None, team_name_col=None):
+    """Boş satırları atar; '_real_id' (gerçek Takım ID, yoksa boş) ve '_team_id' (gruplama anahtarı)
+    sütunlarını ekler. Takım ID yoksa sırayla Dosya ID, Takım Adı ile gruplanır; hiçbir satır atılmaz."""
     df = df.dropna(how="all").copy()
-    ids = df[team_id_col].map(lambda v: clean(v))
-    ids = ids.replace("", pd.NA)
+
+    def texts(col):
+        if not col:
+            return pd.Series("", index=df.index, dtype=object)
+        return df[col].map(lambda v: str(clean(v)).strip()).astype(object)
+
+    ids = texts(team_id_col)
     if fill_down:
-        ids = ids.ffill()
-    ids = ids.map(lambda v: "" if pd.isna(v) else str(v).strip())
-    df["_team_id"] = ids
-    return df[df["_team_id"] != ""].copy()
+        ids = ids.replace("", pd.NA).ffill().fillna("")
+    files, names = texts(file_id_col), texts(team_name_col)
+    df["_real_id"] = ids
+    df["_team_id"] = [i or (f"Dosya {f}" if f else n or "Takımsız") for i, f, n in zip(ids, files, names)]
+    return df
 
 
 # --------------------------------------------------------------------------
 # Şablon yerleşimi
 # --------------------------------------------------------------------------
 DEFAULT_LAYOUT = {
-    "team_name_cell": "G2", "team_id_cell": "G3",
+    "team_name_cell": "G2", "team_id_cell": "G3", "file_id_cell": "", "col_file": "",
     "authority_cell": "", "captain_cell": "",   # boşsa hücreye yazılmaz (yer tutucu kullanılabilir)
     "start_row": 9, "capacity": 16,
     "col_no": "A", "col_id": "B", "col_name": "D", "col_qty": "G",
 }
+
+
+FILE_ID_LABELS = {"dosyaid", "dosyano", "formid"}
 
 
 def _right_of(ws, cell):
@@ -166,6 +182,8 @@ def detect_layout(ws):
                 found["id"] = c.column_letter
             elif n in names and "name" not in found:
                 found["name"] = c.column_letter
+            elif n in FILE_ID_LABELS and "file" not in found:
+                found["file"] = c.column_letter
             elif n in qtys and "qty" not in found:
                 found["qty"] = c.column_letter
         if "name" in found and "qty" in found:
@@ -175,14 +193,17 @@ def detect_layout(ws):
                 layout["col_id"] = found["id"]
             if "no" in found:
                 layout["col_no"] = found["no"]
+            if "file" in found:
+                layout["col_file"] = found["file"]
             layout["start_row"] = header_row + 1
             layout["detected_table"] = True
             break
-    limit = header_row if header_row else 12
+    limit = header_row - 1 if header_row else 12
     labels = {"takimadi": "team_name_cell", "takimid": "team_id_cell", "takimkodu": "team_id_cell",
               "yetkilikimlik": "authority_cell", "yetkilikimlikno": "authority_cell",
               "yetkilikimligi": "authority_cell", "kaptan": "captain_cell",
-              "takimkaptani": "captain_cell", "kaptanadi": "captain_cell"}
+              "takimkaptani": "captain_cell", "kaptanadi": "captain_cell",
+              **{label: "file_id_cell" for label in FILE_ID_LABELS}}
     for row in ws.iter_rows(min_row=1, max_row=limit):
         for c in row:
             if isinstance(c.value, str) and norm(c.value) in labels:
@@ -192,26 +213,22 @@ def detect_layout(ws):
 
 
 def validate_layout(layout):
-    """Hatalı alan adlarını liste olarak döndürür."""
+    """Hatalı alan adlarını liste olarak döndürür. Boş bırakılan alanlar hata değildir."""
     errors = []
-    for key in ("team_name_cell", "team_id_cell"):
-        try:
-            coordinate_to_tuple(str(layout[key]).upper())
-        except Exception:
-            errors.append(f"Geçersiz hücre adresi: {layout[key]}")
-    for key in ("authority_cell", "captain_cell"):
-        if str(layout.get(key, "")).strip():
+    for key in ("team_name_cell", "team_id_cell", "file_id_cell", "authority_cell", "captain_cell"):
+        value = str(layout.get(key, "") or "").strip()
+        if value:
             try:
-                coordinate_to_tuple(str(layout[key]).upper())
+                coordinate_to_tuple(value.upper())
             except Exception:
-                errors.append(f"Geçersiz hücre adresi: {layout[key]}")
-    for key in ("col_no", "col_id", "col_name", "col_qty"):
-        if key == "col_no" and not str(layout.get(key, "")).strip():
-            continue  # Sıra No sütunu boşsa numara yazılmaz
-        try:
-            column_index_from_string(str(layout[key]).upper())
-        except Exception:
-            errors.append(f"Geçersiz sütun harfi: {layout[key]}")
+                errors.append(f"Geçersiz hücre adresi: {value}")
+    for key in ("col_no", "col_id", "col_name", "col_qty", "col_file"):
+        value = str(layout.get(key, "") or "").strip()
+        if value:
+            try:
+                column_index_from_string(value.upper())
+            except Exception:
+                errors.append(f"Geçersiz sütun harfi: {value}")
     if int(layout["start_row"]) < 1 or int(layout["capacity"]) < 1:
         errors.append("Başlangıç satırı ve satır sayısı en az 1 olmalıdır.")
     return errors
@@ -287,17 +304,28 @@ def _replace_placeholders(ws, values):
 
 def extract_items(rows, mapping):
     """Takım satırlarından ürün listesini çıkarır; tamamen boş satırları atlar."""
+    def get(row, field):
+        col = mapping.get(field)
+        return clean(row.get(col, "")) if col else ""
+
     items = []
     for _, r in rows.iterrows():
-        name = clean(r.get(mapping["Ürün Adı"], ""))
-        qty = clean(r.get(mapping["Miktar"], ""))
-        pid = clean(r.get(mapping["Ürün Liste No"], "")) if mapping.get("Ürün Liste No") else ""
-        if name == "" and qty == "":
+        name, qty = get(r, "Ürün Adı"), get(r, "Miktar")
+        pid, file_id = get(r, "Ürün Liste No"), get(r, "Dosya ID")
+        if name == "" and qty == "" and (pid == "" or mapping.get("Ürün Adı") or mapping.get("Miktar")):
             continue
-        items.append({"name": name, "qty": qty, "pid": pid})
+        items.append({"name": name, "qty": qty, "pid": pid, "file_id": file_id})
     for no, item in enumerate(items, 1):  # 1, 2, 3 ... takım içinde kesintisiz sıra numarası
         item["no"] = no
     return items
+
+
+def _all_values(rows, col):
+    """Sütundaki farklı değerleri sırasıyla virgülle birleştirir."""
+    if not col:
+        return ""
+    values = [str(clean(v)) for v in rows[col]]
+    return ", ".join(dict.fromkeys(v for v in values if v))
 
 
 def _first_value(rows, col):
@@ -314,7 +342,8 @@ def team_info(team_id, rows, mapping, overrides=None):
     """Takımın form üst bilgilerini döndürür. 'overrides' (kullanıcının arayüzde yazdığı
     metinler) varsa Excel'deki değerin yerine geçer: {takım_id: {"authority_id":..., "captain":...}}"""
     info = {
-        "team_id": team_id,
+        "team_id": _first_value(rows, "_real_id") if "_real_id" in rows else team_id,
+        "file_id": _all_values(rows, mapping.get("Dosya ID")),
         "team_name": _first_value(rows, mapping.get("Takım Adı")),
         "category": _first_value(rows, mapping.get("Kategori Adı")),
         "competition": _first_value(rows, mapping.get("Yarışma Adı")),
@@ -337,6 +366,44 @@ def template_placeholders(ws):
     return found
 
 
+def _anchor(ws, row, col):
+    """(birleşik aralık veya None, sol-üst satır, sol-üst sütun)"""
+    coord = ws.cell(row, col).coordinate
+    for rng in ws.merged_cells.ranges:
+        if coord in rng:
+            return rng, rng.min_row, rng.min_col
+    return None, row, col
+
+
+def add_file_id_field(ws, layout):
+    """Şablonda Dosya ID yeri yoksa, Takım ID'nin altındaki ilk boş satıra etiketiyle ekler.
+    Değer hücresinin adresini, uygun yer yoksa None döndürür. Dolu hücrelerin üzerine yazmaz."""
+    ref = str(layout.get("team_id_cell", "") or "").strip().upper()
+    if not ref:
+        return None
+    row, col = coordinate_to_tuple(ref)
+    value_rng, row, col = _anchor(ws, row, col)
+    if col < 2:
+        return None
+    _, _, label_col = _anchor(ws, row, col - 1)
+    last_col = value_rng.max_col if value_rng else col
+    reserved = {coordinate_to_tuple(str(layout[k]).upper())[0]
+                for k in ("authority_cell", "captain_cell") if str(layout.get(k, "")).strip()}
+    for r in range(row + 1, int(layout["start_row"]) - 1):  # tablo başlığının üstünde kal
+        cells = [_anchor(ws, r, c) for c in range(label_col, last_col + 1)]
+        if r in reserved or any(rng or ws.cell(r, c).value not in (None, "") for c, (rng, _, _) in
+                                zip(range(label_col, last_col + 1), cells)):
+            continue
+        for c in range(label_col, last_col + 1):
+            ws.cell(r, c)._style = copy(ws.cell(row, c)._style)
+        for start, end in ((label_col, col - 1), (col, last_col)):
+            if end > start:
+                ws.merge_cells(start_row=r, end_row=r, start_column=start, end_column=end)
+        ws.cell(r, label_col).value = "Dosya ID"
+        return f"{get_column_letter(col)}{r}"
+    return None
+
+
 # --------------------------------------------------------------------------
 # Ana üretim fonksiyonları
 # --------------------------------------------------------------------------
@@ -355,13 +422,23 @@ def make_workbook(template_bytes, template_sheet, teams, mapping, layout, overri
     base.title = "__sablon__"
     images = _snapshot_images(base)
     start, cap = int(layout["start_row"]), int(layout["capacity"])
-    no_letter = str(layout.get("col_no", "") or "").strip()
-    c_no = column_index_from_string(no_letter.upper()) if no_letter else None
-    c_id = column_index_from_string(str(layout["col_id"]).upper())
-    c_name = column_index_from_string(str(layout["col_name"]).upper())
-    c_qty = column_index_from_string(str(layout["col_qty"]).upper())
+    def column(key):
+        letter = str(layout.get(key, "") or "").strip()
+        return column_index_from_string(letter.upper()) if letter else None
 
+    def cell(key):
+        return str(layout.get(key, "") or "").strip()
+
+    c_no, c_id, c_name, c_qty, c_file = (column(k) for k in ("col_no", "col_id", "col_name", "col_qty", "col_file"))
     used, created, warnings = set(), [], []
+    file_cell = cell("file_id_cell")
+    has_place = file_cell or c_file or ({"file_id", "dosya_id"} & template_placeholders(base))
+    if mapping.get("Dosya ID") and not has_place:
+        file_cell = add_file_id_field(base, layout)
+        if not file_cell:
+            warnings.append("Dosya ID için şablonda boş yer bulunamadı. 'Şablon yerleşimi' bölümünden "
+                            "hücre adresi yazın veya şablona {{dosya_id}} ekleyin.")
+
     for team_id, rows in teams:
         items = extract_items(rows, mapping)
         pages = [items[i:i + cap] for i in range(0, len(items), cap)] or [[]]
@@ -371,6 +448,7 @@ def make_workbook(template_bytes, template_sheet, teams, mapping, layout, overri
         info["pages"] = len(pages)
         # Türkçe yer tutucu adları da çalışsın: {{yetkili_kimlik}}, {{kaptan}}
         info["yetkili_kimlik"], info["kaptan"] = info["authority_id"], info["captain"]
+        info["dosya_id"] = info["file_id"]
         for page_no, chunk in enumerate(pages, 1):
             ws = wb.copy_worksheet(base)  # her zaman boş şablondan kopyalanır
             _copy_extras(base, ws, images)
@@ -378,22 +456,20 @@ def make_workbook(template_bytes, template_sheet, teams, mapping, layout, overri
             created.append(ws)
             # Önceki örnek içerik kalmasın diye ürün alanını temizle.
             for r in range(start, start + cap):
-                for col in (c_no, c_id, c_name, c_qty):
+                for col in (c_no, c_id, c_name, c_qty, c_file):
                     if col:
                         set_merged_value(ws, r, col, None)
             for offset, item in enumerate(chunk):
                 r = start + offset
-                if c_no:
-                    set_merged_value(ws, r, c_no, item["no"])
-                set_merged_value(ws, r, c_id, item["pid"] if item["pid"] != "" else None)
-                set_merged_value(ws, r, c_name, item["name"])
-                set_merged_value(ws, r, c_qty, item["qty"])
-            _write(ws, layout["team_name_cell"], info["team_name"])
-            _write(ws, layout["team_id_cell"], team_id)
-            if str(layout.get("authority_cell", "")).strip():
-                _write(ws, layout["authority_cell"], info["authority_id"])
-            if str(layout.get("captain_cell", "")).strip():
-                _write(ws, layout["captain_cell"], info["captain"])
+                for col, value in ((c_no, item["no"]), (c_id, item["pid"]), (c_name, item["name"]),
+                                   (c_qty, item["qty"]), (c_file, item["file_id"])):
+                    if col:
+                        set_merged_value(ws, r, col, value if value != "" else None)
+            for address, value in ((cell("team_name_cell"), info["team_name"]), (cell("team_id_cell"), info["team_id"]),
+                                   (file_cell, info["file_id"]), (cell("authority_cell"), info["authority_id"]),
+                                   (cell("captain_cell"), info["captain"])):
+                if address:
+                    _write(ws, address, value)
             _replace_placeholders(ws, {**info, "page": page_no})
 
     keep = {id(ws) for ws in created}
@@ -552,10 +628,11 @@ def make_pdf(teams, mapping, title="ZİMMET FORMU", per_page=16, overrides=None)
             story += [P(title, st_title), Spacer(1, 0.4 * cm)]
 
             fields = [("Yarışma Adı", info["competition"]), ("Kategori Adı", info["category"]),
-                      ("Takım Adı", info["team_name"]), ("Takım ID", team_id),
+                      ("Takım Adı", info["team_name"]), ("Takım ID", info["team_id"]),
+                      ("Dosya ID", info["file_id"]),
                       ("Yetkili Kimlik", info["authority_id"]), ("Kaptan", info["captain"])]
             # Yarışma/Kategori boşsa gösterme; Yetkili ve Kaptan boşsa elle doldurulsun diye boş bırak.
-            fields = [(k, v) for k, v in fields if v != "" or k not in ("Yarışma Adı", "Kategori Adı")]
+            fields = [(k, v) for k, v in fields if v != "" or k not in ("Yarışma Adı", "Kategori Adı", "Dosya ID")]
             info_tbl = Table([[P(k, st_label), P(v, st_val)] for k, v in fields],
                              colWidths=[3.5 * cm, doc.width - 3.5 * cm])
             info_tbl.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, colors.black),
@@ -631,24 +708,27 @@ def make_pdf_zip(teams, mapping, title="ZİMMET FORMU", per_page=16, overrides=N
 ##         Durum "Satın almada"     -> forma EKLENMEZ
 ##         Başka bir değer          -> DIGER_DURUMLAR_EKLENSIN sabitine göre (varsayılan: eklenmez)
 ## Yorumu kaldırmak için: aşağıdaki satırları seçip Ctrl+/ (VS Code) tuşuna basın.
-DIGER_DURUMLAR_EKLENSIN = True
-
-def filter_by_status(df, status_col):
-     """(süzülmüş df, bilgi sözlüğü) döndürür. status_col None ise hiçbir şeyi süzmez."""
-     info = {"excluded": 0, "unknown": []}
-     if not status_col or status_col not in df.columns:
-         return df, info
-     keep, unknown = [], set()
-     for raw in df[status_col]:
-         v = norm(clean(raw))                      # "Satın almada" -> "satinalmada"
-         if v == "" or "stokta" in v:              # boş ya da Stokta  -> ekle
-             keep.append(True)
-         elif "satinalma" in v:                    # Satın alma / Satın almada -> ekleme
-             keep.append(False)
-         else:                                     # tanımadığımız bir durum
-             unknown.add(str(clean(raw)))
-             keep.append(DIGER_DURUMLAR_EKLENSIN)
-     mask = pd.Series(keep, index=df.index)
-     info["excluded"] = int((~mask).sum())
-     info["unknown"] = sorted(unknown)
-     return df[mask].copy(), info
+#
+# DIGER_DURUMLAR_EKLENSIN = False
+#
+#
+# def filter_by_status(df, status_col):
+#     """(süzülmüş df, bilgi sözlüğü) döndürür. status_col None ise hiçbir şeyi süzmez."""
+#     info = {"excluded": 0, "unknown": []}
+#     if not status_col or status_col not in df.columns:
+#         return df, info
+#     keep, unknown = [], set()
+#     for raw in df[status_col]:
+#         v = norm(clean(raw))                      # "Satın almada" -> "satinalmada"
+#         if v == "" or "stokta" in v:              # boş ya da Stokta  -> ekle
+#             keep.append(True)
+#         elif "satinalma" in v:                    # Satın alma / Satın almada -> ekleme
+#             keep.append(False)
+#         else:                                     # tanımadığımız bir durum
+#             unknown.add(str(clean(raw)))
+#             keep.append(DIGER_DURUMLAR_EKLENSIN)
+#     mask = pd.Series(keep, index=df.index)
+#     info["excluded"] = int((~mask).sum())
+#     info["unknown"] = sorted(unknown)
+#     return df[mask].copy(), info
+## <<< DURUM-FİLTRESİ [ADIM 2/3] SONU
