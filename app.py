@@ -89,9 +89,9 @@ with st.expander("Şablon yerleşimi (gelişmiş)"):
     layout["team_id_cell"] = l2.text_input("Takım ID hücresi", layout["team_id_cell"], key=f"b_{key}")
     layout["start_row"] = l3.number_input("İlk ürün satırı", 1, 500, int(layout["start_row"]), key=f"c_{key}")
     f1, f2 = st.columns(2)
-    layout["file_id_cell"] = f1.text_input("Dosya ID hücresi", layout["file_id_cell"], key=f"k_{key}",
+    layout["file_id_cell"] = f1.text_input("Form No hücresi", layout["file_id_cell"], key=f"k_{key}",
                                            help="Boşsa ve şablonda yeri yoksa Takım ID'nin altına eklenir.")
-    layout["col_file"] = f2.text_input("Dosya ID sütunu (ürün tablosunda varsa)", layout["col_file"], key=f"m_{key}")
+    layout["col_file"] = f2.text_input("Form No sütunu (ürün tablosunda varsa)", layout["col_file"], key=f"m_{key}")
     l4, l5, l6, l7, l8 = st.columns(5)
     layout["capacity"] = l4.number_input("Sayfadaki ürün satırı", 1, 200, int(layout["capacity"]), key=f"d_{key}")
     layout["col_no"] = l5.text_input("Sıra No sütunu", layout["col_no"], key=f"h_{key}",
@@ -104,7 +104,7 @@ with st.expander("Şablon yerleşimi (gelişmiş)"):
                                              help="Boş bırakırsanız hücreye yazılmaz (yer tutucu kullanabilirsiniz).")
     layout["captain_cell"] = l10.text_input("Kaptan hücresi", layout["captain_cell"], key=f"j_{key}",
                                             help="Boş bırakırsanız hücreye yazılmaz (yer tutucu kullanabilirsiniz).")
-    st.caption("Şablonda `{{team_id}}`, `{{dosya_id}}`, `{{team_name}}`, `{{category}}`, `{{competition}}`, `{{authority_id}}`, "
+    st.caption("Şablonda `{{team_id}}`, `{{form_no}}`, `{{team_name}}`, `{{category}}`, `{{competition}}`, `{{authority_id}}`, "
                "`{{captain}}`, `{{page}}`, `{{pages}}` yer tutucuları da kullanılabilir.")
 layout_errors = zc.validate_layout(layout)
 if layout_errors:
@@ -112,7 +112,7 @@ if layout_errors:
     st.stop()
 
 # ------------------------------------------------------------ 3. Önizleme
-df = zc.prepare_frame(df, mapping["Takım ID"], fill_down, mapping["Dosya ID"], mapping["Takım Adı"])
+df = zc.prepare_frame(df, mapping["Takım ID"], fill_down, mapping["Form No"], mapping["Takım Adı"])
 df, status_info = zc.filter_by_status(df, mapping.get("Durum"))
 if mapping.get("Durum"):
     st.info(f"Durum filtresi: {status_info['excluded']} satır forma eklenmedi "
@@ -133,7 +133,7 @@ for team_id, rows in groups:
     n_items = len(zc.extract_items(rows, mapping))
     summary.append({"Takım": team_id,
                     "Takım Adı": zc._first_value(rows, mapping.get("Takım Adı")),
-                    "Dosya ID": zc._all_values(rows, mapping.get("Dosya ID")),
+                    "Form No": zc._all_values(rows, mapping.get("Form No")),
                     "Ürün satırı": n_items,
                     "Sayfa": max(1, -(-n_items // cap))})
 summary_df = pd.DataFrame(summary)

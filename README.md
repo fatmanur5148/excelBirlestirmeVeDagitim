@@ -24,8 +24,8 @@ pytest tests        # isteğe bağlı: testler
 ```
 
 ## Özellikler
-- Hiçbir sütun eşleşmesi zorunlu değildir; eşleşmeyen alan boş kalır. Takım ID'si olmayan satırlar Dosya ID veya Takım Adı ile gruplanır.
-- **Dosya ID** kaynaktaki `formid` sütunuyla otomatik eşleşir. Şablonda yeri yoksa Takım ID'nin altına eklenir.
+- Hiçbir sütun eşleşmesi zorunlu değildir; eşleşmeyen alan boş kalır. Takım ID'si olmayan satırlar Form No veya Takım Adı ile gruplanır.
+- **Form No** kaynaktaki `Form No` sütunuyla otomatik eşleşir; eski `formid` başlığı da desteklenir. Şablonda yeri yoksa Takım ID'nin altına eklenir.
 - Çıktı türü: **Excel** veya **PDF**; ayrıca tek dosya ya da her takım için ayrı dosya (ZIP).
 - Her sayfada **16 ürün** (ayarlanabilir); fazlası sonraki sayfaya geçer. Excel ve PDF aynı kuralı kullanır.
 - **Yetkili Kimlik** ve **Kaptan** malzeme listesinden alınır; yoksa arayüzdeki tabloya yazılır ve forma işlenir.

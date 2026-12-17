@@ -55,7 +55,7 @@ def test_layout_detect():
 
 def run(fill=False):
     src = build_source(); m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
-    df = zc.prepare_frame(src, m["Takım ID"], fill, m["Dosya ID"], m["Takım Adı"]); groups = list(df.groupby("_team_id", sort=False))
+    df = zc.prepare_frame(src, m["Takım ID"], fill, m["Form No"], m["Takım Adı"]); groups = list(df.groupby("_team_id", sort=False))
     layout = dict(zc.DEFAULT_LAYOUT)
     data, w = zc.make_workbook(build_template(), "Zimmet", groups, m, layout)
     return groups, m, layout, data, w
@@ -149,17 +149,19 @@ def test_pdf_16_per_page():
     assert pages == 1, pages
 
 
-def test_file_id_from_formid():
+def test_form_no_from_excel_column():
     src = build_source(); src["formid"] = ["F-" + str(t) for t in src["Takım ID"]]
+    src["Form No"] = ["FN-" + str(t) for t in src["Takım ID"]]
     m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
-    assert m["Dosya ID"] == "formid"
-    groups = list(zc.prepare_frame(src, m["Takım ID"], False, m["Dosya ID"]).groupby("_team_id", sort=False))
+    assert m["Form No"] == "Form No"
+    groups = list(zc.prepare_frame(src, m["Takım ID"], False, m["Form No"]).groupby("_team_id", sort=False))
     tpl = build_template()
     layout = zc.detect_layout(load_workbook(io.BytesIO(tpl))["Zimmet"])
     layout.update(authority_cell="G4", captain_cell="G5")
     ws = load_workbook(io.BytesIO(zc.make_workbook(tpl, "Zimmet", groups, m, layout)[0]))["T-001"]
-    assert ws["F6"].value == "Dosya ID" and ws["G6"].value == "F-T-001"   # boş satıra eklendi
+    assert ws["F6"].value == "Form No" and ws["G6"].value == "FN-T-001"   # boş satıra eklendi
     assert ws["G3"].value == "T-001" and ws["G5"].value == "Ali Kaptan"
+    assert zc.suggest_mapping(["formid"])["Form No"][1] == "formid"
 
 def test_nothing_required():
     src = build_source()

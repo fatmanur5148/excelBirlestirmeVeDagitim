@@ -30,10 +30,10 @@ def norm(value):
 
 
 # Hiçbir alan zorunlu değildir; eşleşmeyen alan formda boş kalır.
-FIELDS = ["Takım ID", "Dosya ID", "Takım Adı", "Ürün Adı", "Miktar", "Ürün Liste No", "Kategori Adı", "Yarışma Adı", "Yetkili Kimlik", "Kaptan", "Durum"]
+FIELDS = ["Takım ID", "Form No", "Takım Adı", "Ürün Adı", "Miktar", "Ürün Liste No", "Kategori Adı", "Yarışma Adı", "Yetkili Kimlik", "Kaptan", "Durum"]
 
 FIELD_ALIASES = {
-    "Dosya ID": ["formid", "form id", "dosya id", "dosya no"],
+    "Form No": ["form no", "form number", "formid", "form id", "dosya id", "dosya no"],
     "Takım ID": ["takim id", "takim kodu", "team id", "takim no"],
     "Takım Adı": ["takim adi", "takim", "ekip adi", "team name"],
     "Ürün Adı": ["urun adi", "malzeme adi", "urun", "malzeme", "product name"],
@@ -48,15 +48,18 @@ FIELD_ALIASES = {
 FIELD_ALIASES["Durum"] = ["durum", "talep durumu", "status"]
 
 # Bu alanlarda yanlış öneri riski yüksek olduğundan eşik daha sıkıdır.
-FUZZY_THRESHOLD = {"Ürün Liste No": 0.85, "Dosya ID": 0.85}
+FUZZY_THRESHOLD = {"Ürün Liste No": 0.85, "Form No": 0.85}
 DEFAULT_THRESHOLD = 0.75
 
 
 def best_match(target, columns, taken=()):
     """(skor, sütun) döndürür. Önce birebir eşleşme, sonra benzerlik aranır."""
     aliases = [norm(target)] + [norm(a) for a in FIELD_ALIASES.get(target, [])]
-    # Dosya ID için "formid" sütunu varsa her zaman önceliklidir.
-    if target == "Dosya ID":
+    # "Form No" başlığı, eski "formid" başlığından önceliklidir.
+    if target == "Form No":
+        for col in columns:
+            if col not in taken and norm(col) == "formno":
+                return (1.0, col)
         for col in columns:
             if col not in taken and norm(col) == "formid":
                 return (1.0, col)
@@ -116,7 +119,7 @@ def clean(value):
 
 def prepare_frame(df, team_id_col=None, fill_down=False, file_id_col=None, team_name_col=None):
     """Boş satırları atar; '_real_id' (gerçek Takım ID, yoksa boş) ve '_team_id' (gruplama anahtarı)
-    sütunlarını ekler. Takım ID yoksa sırayla Dosya ID, Takım Adı ile gruplanır; hiçbir satır atılmaz."""
+    sütunlarını ekler. Takım ID yoksa sırayla Form No, Takım Adı ile gruplanır; hiçbir satır atılmaz."""
     df = df.dropna(how="all").copy()
 
     def texts(col):
@@ -129,7 +132,7 @@ def prepare_frame(df, team_id_col=None, fill_down=False, file_id_col=None, team_
         ids = ids.replace("", pd.NA).ffill().fillna("")
     files, names = texts(file_id_col), texts(team_name_col)
     df["_real_id"] = ids
-    df["_team_id"] = [i or (f"Dosya {f}" if f else n or "Takımsız") for i, f, n in zip(ids, files, names)]
+    df["_team_id"] = [i or (f"Form No {f}" if f else n or "Takımsız") for i, f, n in zip(ids, files, names)]
     return df
 
 
@@ -144,7 +147,7 @@ DEFAULT_LAYOUT = {
 }
 
 
-FILE_ID_LABELS = {"dosyaid", "dosyano", "formid"}
+FORM_NO_LABELS = {"formno", "formid", "dosyaid", "dosyano"}
 
 
 def _right_of(ws, cell):
@@ -178,7 +181,7 @@ def detect_layout(ws):
                 found["id"] = c.column_letter
             elif n in names and "name" not in found:
                 found["name"] = c.column_letter
-            elif n in FILE_ID_LABELS and "file" not in found:
+            elif n in FORM_NO_LABELS and "file" not in found:
                 found["file"] = c.column_letter
             elif n in qtys and "qty" not in found:
                 found["qty"] = c.column_letter
@@ -199,7 +202,7 @@ def detect_layout(ws):
               "yetkilikimlik": "authority_cell", "yetkilikimlikno": "authority_cell",
               "yetkilikimligi": "authority_cell", "kaptan": "captain_cell",
               "takimkaptani": "captain_cell", "kaptanadi": "captain_cell",
-              **{label: "file_id_cell" for label in FILE_ID_LABELS}}
+              **{label: "file_id_cell" for label in FORM_NO_LABELS}}
     for row in ws.iter_rows(min_row=1, max_row=limit):
         for c in row:
             if isinstance(c.value, str) and norm(c.value) in labels:
@@ -307,7 +310,7 @@ def extract_items(rows, mapping):
     items = []
     for _, r in rows.iterrows():
         name, qty = get(r, "Ürün Adı"), get(r, "Miktar")
-        pid, file_id = get(r, "Ürün Liste No"), get(r, "Dosya ID")
+        pid, file_id = get(r, "Ürün Liste No"), get(r, "Form No")
         if name == "" and qty == "" and (pid == "" or mapping.get("Ürün Adı") or mapping.get("Miktar")):
             continue
         items.append({"name": name, "qty": qty, "pid": pid, "file_id": file_id})
@@ -339,7 +342,7 @@ def team_info(team_id, rows, mapping, overrides=None):
     metinler) varsa Excel'deki değerin yerine geçer: {takım_id: {"authority_id":..., "captain":...}}"""
     info = {
         "team_id": _first_value(rows, "_real_id") if "_real_id" in rows else team_id,
-        "file_id": _all_values(rows, mapping.get("Dosya ID")),
+        "file_id": _all_values(rows, mapping.get("Form No")),
         "team_name": _first_value(rows, mapping.get("Takım Adı")),
         "category": _first_value(rows, mapping.get("Kategori Adı")),
         "competition": _first_value(rows, mapping.get("Yarışma Adı")),
@@ -372,7 +375,7 @@ def _anchor(ws, row, col):
 
 
 def add_file_id_field(ws, layout):
-    """Şablonda Dosya ID yeri yoksa, Takım ID'nin altındaki ilk boş satıra etiketiyle ekler.
+    """Şablonda Form No yeri yoksa, Takım ID'nin altındaki ilk boş satıra etiketiyle ekler.
     Değer hücresinin adresini, uygun yer yoksa None döndürür. Dolu hücrelerin üzerine yazmaz."""
     ref = str(layout.get("team_id_cell", "") or "").strip().upper()
     if not ref:
@@ -395,7 +398,7 @@ def add_file_id_field(ws, layout):
         for start, end in ((label_col, col - 1), (col, last_col)):
             if end > start:
                 ws.merge_cells(start_row=r, end_row=r, start_column=start, end_column=end)
-        ws.cell(r, label_col).value = "Dosya ID"
+        ws.cell(r, label_col).value = "Form No"
         return f"{get_column_letter(col)}{r}"
     return None
 
@@ -428,12 +431,12 @@ def make_workbook(template_bytes, template_sheet, teams, mapping, layout, overri
     c_no, c_id, c_name, c_qty, c_file = (column(k) for k in ("col_no", "col_id", "col_name", "col_qty", "col_file"))
     used, created, warnings = set(), [], []
     file_cell = cell("file_id_cell")
-    has_place = file_cell or c_file or ({"file_id", "dosya_id"} & template_placeholders(base))
-    if mapping.get("Dosya ID") and not has_place:
+    has_place = file_cell or c_file or ({"form_no", "file_id", "dosya_id"} & template_placeholders(base))
+    if mapping.get("Form No") and not has_place:
         file_cell = add_file_id_field(base, layout)
         if not file_cell:
-            warnings.append("Dosya ID için şablonda boş yer bulunamadı. 'Şablon yerleşimi' bölümünden "
-                            "hücre adresi yazın veya şablona {{dosya_id}} ekleyin.")
+            warnings.append("Form No için şablonda boş yer bulunamadı. 'Şablon yerleşimi' bölümünden "
+                            "hücre adresi yazın veya şablona {{form_no}} ekleyin.")
 
     for team_id, rows in teams:
         items = extract_items(rows, mapping)
@@ -444,6 +447,7 @@ def make_workbook(template_bytes, template_sheet, teams, mapping, layout, overri
         info["pages"] = len(pages)
         # Türkçe yer tutucu adları da çalışsın: {{yetkili_kimlik}}, {{kaptan}}
         info["yetkili_kimlik"], info["kaptan"] = info["authority_id"], info["captain"]
+        info["form_no"] = info["file_id"]
         info["dosya_id"] = info["file_id"]
         for page_no, chunk in enumerate(pages, 1):
             ws = wb.copy_worksheet(base)  # her zaman boş şablondan kopyalanır
@@ -625,10 +629,10 @@ def make_pdf(teams, mapping, title="ZİMMET FORMU", per_page=16, overrides=None)
 
             fields = [("Yarışma Adı", info["competition"]), ("Kategori Adı", info["category"]),
                       ("Takım Adı", info["team_name"]), ("Takım ID", info["team_id"]),
-                      ("Dosya ID", info["file_id"]),
+                      ("Form No", info["file_id"]),
                       ("Yetkili Kimlik", info["authority_id"]), ("Kaptan", info["captain"])]
             # Yarışma/Kategori boşsa gösterme; Yetkili ve Kaptan boşsa elle doldurulsun diye boş bırak.
-            fields = [(k, v) for k, v in fields if v != "" or k not in ("Yarışma Adı", "Kategori Adı", "Dosya ID")]
+            fields = [(k, v) for k, v in fields if v != "" or k not in ("Yarışma Adı", "Kategori Adı", "Form No")]
             info_tbl = Table([[P(k, st_label), P(v, st_val)] for k, v in fields],
                              colWidths=[3.5 * cm, doc.width - 3.5 * cm])
             info_tbl.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, colors.black),
