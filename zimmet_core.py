@@ -30,7 +30,7 @@ def norm(value):
 
 
 # Hiçbir alan zorunlu değildir; eşleşmeyen alan formda boş kalır.
-FIELDS = ["Takım ID", "Dosya ID", "Takım Adı", "Ürün Adı", "Miktar", "Ürün Liste No", "Kategori Adı", "Yarışma Adı", "Yetkili Kimlik", "Kaptan"]
+FIELDS = ["Takım ID", "Dosya ID", "Takım Adı", "Ürün Adı", "Miktar", "Ürün Liste No", "Kategori Adı", "Yarışma Adı", "Yetkili Kimlik", "Kaptan", "Durum"]
 
 FIELD_ALIASES = {
     "Dosya ID": ["formid", "form id", "dosya id", "dosya no"],
@@ -45,11 +45,7 @@ FIELD_ALIASES = {
     "Yetkili Kimlik": ["yetkili kimlik", "yetkili kimlik no", "yetkili kimligi", "yetkili tc", "yetkili"],
     "Kaptan": ["kaptan", "takim kaptani", "kaptan adi", "kaptan ad soyad"],
 }
-## >>> DURUM-FİLTRESİ [ADIM 1/3] — zimmet_core.py (yorumu kaldırmak için satırları seçip Ctrl+/ )
-## Durum sütunu eşleştirme listesine eklenir; arayüzde "Durum (isteğe bağlı)" kutusu görünür.
-# FIELDS.append("Durum")
-# FIELD_ALIASES["Durum"] = ["durum", "talep durumu", "status"]
-## <<< DURUM-FİLTRESİ [ADIM 1/3] SONU
+FIELD_ALIASES["Durum"] = ["durum", "talep durumu", "status"]
 
 # Bu alanlarda yanlış öneri riski yüksek olduğundan eşik daha sıkıdır.
 FUZZY_THRESHOLD = {"Ürün Liste No": 0.85, "Dosya ID": 0.85}
@@ -703,32 +699,25 @@ def make_pdf_zip(teams, mapping, title="ZİMMET FORMU", per_page=16, overrides=N
 
 
 # --------------------------------------------------------------------------
-## >>> DURUM-FİLTRESİ [ADIM 2/3] — zimmet_core.py  (SONRAKİ GELİŞTİRME; şimdilik yorumda)
-## Kural:  Durum boş veya "Stokta"  -> forma EKLENİR
-##         Durum "Satın almada"     -> forma EKLENMEZ
-##         Başka bir değer          -> DIGER_DURUMLAR_EKLENSIN sabitine göre (varsayılan: eklenmez)
-## Yorumu kaldırmak için: aşağıdaki satırları seçip Ctrl+/ (VS Code) tuşuna basın.
-#
-# DIGER_DURUMLAR_EKLENSIN = False
-#
-#
-# def filter_by_status(df, status_col):
-#     """(süzülmüş df, bilgi sözlüğü) döndürür. status_col None ise hiçbir şeyi süzmez."""
-#     info = {"excluded": 0, "unknown": []}
-#     if not status_col or status_col not in df.columns:
-#         return df, info
-#     keep, unknown = [], set()
-#     for raw in df[status_col]:
-#         v = norm(clean(raw))                      # "Satın almada" -> "satinalmada"
-#         if v == "" or "stokta" in v:              # boş ya da Stokta  -> ekle
-#             keep.append(True)
-#         elif "satinalma" in v:                    # Satın alma / Satın almada -> ekleme
-#             keep.append(False)
-#         else:                                     # tanımadığımız bir durum
-#             unknown.add(str(clean(raw)))
-#             keep.append(DIGER_DURUMLAR_EKLENSIN)
-#     mask = pd.Series(keep, index=df.index)
-#     info["excluded"] = int((~mask).sum())
-#     info["unknown"] = sorted(unknown)
-#     return df[mask].copy(), info
-## <<< DURUM-FİLTRESİ [ADIM 2/3] SONU
+DIGER_DURUMLAR_EKLENSIN = False
+
+
+def filter_by_status(df, status_col):
+    """(süzülmüş df, bilgi sözlüğü) döndürür. status_col None ise hiçbir şeyi süzmez."""
+    info = {"excluded": 0, "unknown": []}
+    if not status_col or status_col not in df.columns:
+        return df, info
+    keep, unknown = [], set()
+    for raw in df[status_col]:
+        v = norm(clean(raw))
+        if v == "" or "stokta" in v:
+            keep.append(True)
+        elif "satinalma" in v:
+            keep.append(False)
+        else:
+            unknown.add(str(clean(raw)))
+            keep.append(DIGER_DURUMLAR_EKLENSIN)
+    mask = pd.Series(keep, index=df.index)
+    info["excluded"] = int((~mask).sum())
+    info["unknown"] = sorted(unknown)
+    return df[mask].copy(), info

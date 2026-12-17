@@ -167,3 +167,13 @@ def test_nothing_required():
     groups = list(zc.prepare_frame(src).groupby("_team_id", sort=False))
     data, _ = zc.make_workbook(build_template(), "Zimmet", groups, m, dict(zc.DEFAULT_LAYOUT))
     assert load_workbook(io.BytesIO(data))["Takımsız"]["G3"].value in (None, "")
+
+def test_status_filter_mapping_and_filtering():
+    src = build_source()
+    m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
+    assert m["Durum"] == "Durum"
+
+    filtered, info = zc.filter_by_status(src, "Durum")
+    assert len(filtered) == 24
+    assert info["excluded"] == 2
+    assert info["unknown"] == []

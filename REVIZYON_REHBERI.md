@@ -12,7 +12,7 @@ python -m streamlit run app.py  # uygulamayı aç; kod değişince tarayıcıda 
 ## İçindekiler
 1. Sayfa başına 16 ürün
 2. Yetkili Kimlik ve Kaptan
-3. Durum filtresi (yorumda) — nasıl açılır
+3. Durum filtresi — kurallar ve ayarlar
 4. Ürün Liste No = Talep ID
 5. Sıra numarası
 6. PDF görünümü
@@ -72,20 +72,10 @@ Bunu "yetkilinin kimlik bilgisi (kimlik no / ad)" olarak serbest metin aldım; i
 
 ---------------------------------------------------------------------------------------------------
 
-## 3. Durum filtresi (şimdilik yorumda) — NASIL AÇILIR
+## 3. Durum filtresi
 
 Kural: **Durum boş veya "Stokta" → forma eklenir. "Satın almada" → eklenmez.**
-Üç parça var; üçü de açılmadan çalışmaz. Başlıkları `DURUM-FİLTRESİ [ADIM x/3]` (`Ctrl+F` → `DURUM-FİLTRESİ`).
-
-**Yorum nasıl kaldırılır?** `>>>` satırından `<<<` satırına kadar tüm bloğu fareyle seçin ve **`Ctrl+/`** basın.
-Her satırdan bir `#` silinir: `# kod` → kod olur; `## açıklama` → `# açıklama` (yorum kalır, sorun çıkarmaz).
-(Bu yöntemle açılmış sürümü test ettim, hatasız çalışıyor.)
-
-| Adım | Dosya / satır | Ne yapar |
-|---|---|---|
-| ADIM 1/3 | `zimmet_core.py` ~47-51 | "Durum" sütununu eşleştirme listesine ekler; arayüzde "Durum (isteğe bağlı)" kutusu çıkar |
-| ADIM 2/3 | `zimmet_core.py` ~598-626 (dosyanın sonu) | `filter_by_status` fonksiyonu ve `DIGER_DURUMLAR_EKLENSIN` sabiti |
-| ADIM 3/3 | `app.py` ~119-129 | `df = zc.prepare_frame(...)` satırının altında süzmeyi çalıştırır, kaç satırın dışarıda kaldığını gösterir |
+Filtre şu anda açık ve uygulama ile birlikte çalışır.
 
 **Mantık (ADIM 2):**
 | Hücre değeri | Sonuç |

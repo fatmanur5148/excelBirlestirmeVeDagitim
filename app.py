@@ -113,18 +113,14 @@ if layout_errors:
 
 # ------------------------------------------------------------ 3. Önizleme
 df = zc.prepare_frame(df, mapping["Takım ID"], fill_down, mapping["Dosya ID"], mapping["Takım Adı"])
-
-## >>> DURUM-FİLTRESİ [ADIM 3/3] — app.py  (SONRAKİ GELİŞTİRME; şimdilik yorumda)
-## Bu blok, zimmet_core.py içindeki ADIM 1 ve ADIM 2 açıldıktan sonra açılmalıdır.
-# df, status_info = zc.filter_by_status(df, mapping.get("Durum"))
-# if mapping.get("Durum"):
-#     st.info(f"Durum filtresi: {status_info['excluded']} satır forma eklenmedi "
-#             "(Durum boş veya 'Stokta' olanlar eklenir, 'Satın almada' olanlar eklenmez).")
-# if status_info["unknown"]:
-#     st.warning("Tanınmayan durum değerleri bulundu: " + ", ".join(status_info["unknown"])
-#                + ". Bu satırların eklenip eklenmeyeceği zimmet_core.py içindeki "
-#                  "DIGER_DURUMLAR_EKLENSIN sabitine bağlıdır.")
-## <<< DURUM-FİLTRESİ [ADIM 3/3] SONU
+df, status_info = zc.filter_by_status(df, mapping.get("Durum"))
+if mapping.get("Durum"):
+    st.info(f"Durum filtresi: {status_info['excluded']} satır forma eklenmedi "
+            "(Durum boş veya 'Stokta' olanlar eklenir, 'Satın almada' olanlar eklenmez).")
+if status_info["unknown"]:
+    st.warning("Tanınmayan durum değerleri bulundu: " + ", ".join(status_info["unknown"])
+               + ". Bu satırların eklenip eklenmeyeceği zimmet_core.py içindeki "
+                 "DIGER_DURUMLAR_EKLENSIN sabitine bağlıdır.")
 groups = list(df.groupby("_team_id", sort=False))
 if not groups:
     st.warning("Seçilen sayfada veri bulunamadı.")

@@ -30,7 +30,7 @@ pytest tests        # isteğe bağlı: testler
 - Her sayfada **16 ürün** (ayarlanabilir); fazlası sonraki sayfaya geçer. Excel ve PDF aynı kuralı kullanır.
 - **Yetkili Kimlik** ve **Kaptan** malzeme listesinden alınır; yoksa arayüzdeki tabloya yazılır ve forma işlenir.
 - **Sıra No** 1, 2, 3... olarak yazılır; **Ürün Liste No** malzeme listesindeki **Talep ID** sütunundan alınır.
-- Durum filtresi (Boş/Stokta eklenir, Satın almada eklenmez) kodda yorum satırı olarak hazırdır; bkz. `REVIZYON_REHBERI.md`.
+- Durum filtresi açıktır (Boş/Stokta eklenir, Satın almada eklenmez); diğer durumlar varsayılan olarak eklenmez.
 - Başlıklar benzerliğe göre önerilir; her eşleşme açılır listeden değiştirilebilir.
 - Takım ID'leri kaynak dosyadan aynen alınır (`5.0` gibi Excel sayıları `5` olarak yazılır).
 - Ürün Liste No eşleştirilmezse boş kalır; otomatik ID üretilmez.
