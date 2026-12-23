@@ -1,4 +1,5 @@
 import hashlib
+import importlib
 import io
 
 import pandas as pd
@@ -6,6 +7,10 @@ import streamlit as st
 from openpyxl import load_workbook
 
 import zimmet_core as zc
+
+if (not hasattr(zc, "FIELDS") or "Form No" not in zc.FIELDS
+        or not hasattr(zc, "load_builtin_template")):
+    zc = importlib.reload(zc)
 
 st.set_page_config(page_title="Zimmet Hazırlama", page_icon="📋", layout="wide")
 st.title("📋 Zimmet Formu Hazırlama")

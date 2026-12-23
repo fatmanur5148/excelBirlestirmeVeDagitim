@@ -209,6 +209,25 @@ def test_real_headers_embedded_template():
     assert ws["A31"].value == "Takım Kaptanı" and len(ws._images) == 1
 
 
+def test_app_reloads_core_when_builtin_template_loader_is_missing(monkeypatch):
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.delattr(zc, "load_builtin_template")
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    app = AppTest.from_file(str(app_path)).run(timeout=30)
+    app.file_uploader[0].set_value((
+        "sample.xlsx",
+        build_real_source(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    app.run(timeout=30)
+
+    assert not app.exception, app.exception
+    assert callable(zc.load_builtin_template)
+    assert len(app.metric) == 3
+
+
 def test_form_no_in_column_g_is_mapped_by_header():
     from openpyxl import Workbook
 
