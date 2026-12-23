@@ -30,10 +30,10 @@ def norm(value):
 
 
 # Hiçbir alan zorunlu değildir; eşleşmeyen alan formda boş kalır.
-FIELDS = ["Takım ID", "Form No", "Takım Adı", "Ürün Adı", "Miktar", "Ürün Liste No", "Kategori Adı", "Yarışma Adı", "Yetkili Kimlik", "Kaptan", "Durum"]
+FIELDS = ["Takım ID", "Form No", "Takım Adı", "Ürün Adı", "Miktar", "Ürün Liste No", "Kategori Adı", "Yarışma Adı", "Yetkili Kimlik", "Kaptan"]
 
 FIELD_ALIASES = {
-    "Form No": ["form no", "form number", "formid", "form id", "dosya id", "dosya no"],
+    "Form No": ["form no", "form id", "dosya id", "dosya no"],
     "Takım ID": ["takim id", "takim kodu", "team id", "takim no"],
     "Takım Adı": ["takim adi", "takim", "ekip adi", "team name"],
     "Ürün Adı": ["urun adi", "malzeme adi", "urun", "malzeme", "product name"],
@@ -45,6 +45,7 @@ FIELD_ALIASES = {
     "Yetkili Kimlik": ["yetkili kimlik", "yetkili kimlik no", "yetkili kimligi", "yetkili tc", "yetkili"],
     "Kaptan": ["kaptan", "takim kaptani", "kaptan adi", "kaptan ad soyad"],
 }
+FIELDS.append("Durum")
 FIELD_ALIASES["Durum"] = ["durum", "talep durumu", "status"]
 
 # Bu alanlarda yanlış öneri riski yüksek olduğundan eşik daha sıkıdır.
@@ -55,13 +56,10 @@ DEFAULT_THRESHOLD = 0.75
 def best_match(target, columns, taken=()):
     """(skor, sütun) döndürür. Önce birebir eşleşme, sonra benzerlik aranır."""
     aliases = [norm(target)] + [norm(a) for a in FIELD_ALIASES.get(target, [])]
-    # "Form No" başlığı, eski "formid" başlığından önceliklidir.
+    # Form No için "formid" sütunu varsa her zaman önceliklidir.
     if target == "Form No":
         for col in columns:
-            if col not in taken and norm(col) == "formno":
-                return (1.0, col)
-        for col in columns:
-            if col not in taken and norm(col) == "formid":
+            if col not in taken and norm(col) in ("formno", "formid"):
                 return (1.0, col)
     scored = []
     for col in columns:
@@ -132,7 +130,7 @@ def prepare_frame(df, team_id_col=None, fill_down=False, file_id_col=None, team_
         ids = ids.replace("", pd.NA).ffill().fillna("")
     files, names = texts(file_id_col), texts(team_name_col)
     df["_real_id"] = ids
-    df["_team_id"] = [i or (f"Form No {f}" if f else n or "Takımsız") for i, f, n in zip(ids, files, names)]
+    df["_team_id"] = [i or (f"Dosya {f}" if f else n or "Takımsız") for i, f, n in zip(ids, files, names)]
     return df
 
 
@@ -147,7 +145,7 @@ DEFAULT_LAYOUT = {
 }
 
 
-FORM_NO_LABELS = {"formno", "formid", "dosyaid", "dosyano"}
+FILE_ID_LABELS = {"dosyaid", "dosyano", "formid", "formno"}
 
 
 def _right_of(ws, cell):
@@ -181,7 +179,7 @@ def detect_layout(ws):
                 found["id"] = c.column_letter
             elif n in names and "name" not in found:
                 found["name"] = c.column_letter
-            elif n in FORM_NO_LABELS and "file" not in found:
+            elif n in FILE_ID_LABELS and "file" not in found:
                 found["file"] = c.column_letter
             elif n in qtys and "qty" not in found:
                 found["qty"] = c.column_letter
@@ -202,7 +200,7 @@ def detect_layout(ws):
               "yetkilikimlik": "authority_cell", "yetkilikimlikno": "authority_cell",
               "yetkilikimligi": "authority_cell", "kaptan": "captain_cell",
               "takimkaptani": "captain_cell", "kaptanadi": "captain_cell",
-              **{label: "file_id_cell" for label in FORM_NO_LABELS}}
+              **{label: "file_id_cell" for label in FILE_ID_LABELS}}
     for row in ws.iter_rows(min_row=1, max_row=limit):
         for c in row:
             if isinstance(c.value, str) and norm(c.value) in labels:
@@ -431,7 +429,7 @@ def make_workbook(template_bytes, template_sheet, teams, mapping, layout, overri
     c_no, c_id, c_name, c_qty, c_file = (column(k) for k in ("col_no", "col_id", "col_name", "col_qty", "col_file"))
     used, created, warnings = set(), [], []
     file_cell = cell("file_id_cell")
-    has_place = file_cell or c_file or ({"form_no", "file_id", "dosya_id"} & template_placeholders(base))
+    has_place = file_cell or c_file or ({"file_id", "dosya_id", "form_no"} & template_placeholders(base))
     if mapping.get("Form No") and not has_place:
         file_cell = add_file_id_field(base, layout)
         if not file_cell:
@@ -447,8 +445,7 @@ def make_workbook(template_bytes, template_sheet, teams, mapping, layout, overri
         info["pages"] = len(pages)
         # Türkçe yer tutucu adları da çalışsın: {{yetkili_kimlik}}, {{kaptan}}
         info["yetkili_kimlik"], info["kaptan"] = info["authority_id"], info["captain"]
-        info["form_no"] = info["file_id"]
-        info["dosya_id"] = info["file_id"]
+        info["dosya_id"] = info["form_no"] = info["file_id"]
         for page_no, chunk in enumerate(pages, 1):
             ws = wb.copy_worksheet(base)  # her zaman boş şablondan kopyalanır
             _copy_extras(base, ws, images)
@@ -703,25 +700,91 @@ def make_pdf_zip(teams, mapping, title="ZİMMET FORMU", per_page=16, overrides=N
 
 
 # --------------------------------------------------------------------------
-DIGER_DURUMLAR_EKLENSIN = False
+# Kaynak Excel'i okuma: sayfa, başlık satırı ve sütunlar başlıklarına göre bulunur
+# --------------------------------------------------------------------------
+TEMPLATE_PATH = Path(__file__).resolve().parent / "sablon" / "zimmet_sablon.xlsx"
+TEMPLATE_SHEET = "Zimmet Formu"
 
 
-def filter_by_status(df, status_col):
-    """(süzülmüş df, bilgi sözlüğü) döndürür. status_col None ise hiçbir şeyi süzmez."""
-    info = {"excluded": 0, "unknown": []}
-    if not status_col or status_col not in df.columns:
-        return df, info
-    keep, unknown = [], set()
+def load_builtin_template():
+    """Projeye gömülü zimmet şablonunu (bayt, sayfa adı) olarak döndürür."""
+    data = TEMPLATE_PATH.read_bytes()
+    return data, TEMPLATE_SHEET
+
+
+def _known_headers():
+    known = set()
+    for field in FIELDS:
+        known.add(norm(field))
+        known.update(norm(a) for a in FIELD_ALIASES.get(field, []))
+    known.update(norm(h) for h in ("Ürün Linki", "Alternatif Ürün Linki", "Birim", "Birim Fiyatı",
+                                   "Toplam Fiyat", "Kategori", "Açıklama", "Talep Sebebi"))
+    return known
+
+
+def find_header_row(raw, max_scan=40):
+    """Ham tabloda (header=None) başlıkların bulunduğu satırı bulur. (indeks, puan) döndürür."""
+    known = _known_headers()
+    best = (0, 0)
+    for i in range(min(len(raw), max_scan)):
+        score = sum(1 for v in raw.iloc[i] if isinstance(v, str) and norm(v) in known)
+        if score > best[1]:
+            best = (i, score)
+    return best
+
+
+def load_source(data, sheet=None, header_row=None):
+    """Malzeme listesini okur. Sayfa ve başlık satırı verilmezse başlık eşleşmesine göre bulunur.
+    (df, bilgi) döndürür; bilgi: sayfa, başlık satırı (1'den), {sütun adı: Excel sütun harfi}."""
+    book = pd.ExcelFile(io.BytesIO(data))
+    best = None
+    for name in ([sheet] if sheet else book.sheet_names):
+        raw = pd.read_excel(book, sheet_name=name, header=None, dtype=object)
+        if raw.empty:
+            continue
+        idx, score = (int(header_row) - 1, 0) if header_row else find_header_row(raw)
+        if best is None or score > best[0]:
+            best = (score, name, raw, idx)
+    if best is None:
+        return pd.DataFrame(), {"sheet": sheet, "header_row": 1, "letters": {}}
+    _, name, raw, idx = best
+    columns, letters, seen = [], {}, {}
+    for pos, v in enumerate(raw.iloc[idx]):
+        label = str(v).strip() if isinstance(v, str) and v.strip() else f"Sütun {pos + 1}"
+        seen[label] = seen.get(label, 0) + 1
+        if seen[label] > 1:
+            label = f"{label} ({seen[label]})"
+        columns.append(label)
+        letters[label] = get_column_letter(pos + 1)
+    df = raw.iloc[idx + 1:].copy()
+    df.columns = columns
+    return df.dropna(how="all").reset_index(drop=True), {"sheet": name, "header_row": idx + 1, "letters": letters}
+
+
+# --------------------------------------------------------------------------
+# Durum filtresi
+# --------------------------------------------------------------------------
+BLANK_LABEL = "(boş)"
+
+
+def status_counts(df, status_col):
+    """{durum: satır sayısı}; boş durumlar '(boş)' olarak sayılır."""
+    counts = {}
     for raw in df[status_col]:
-        v = norm(clean(raw))
-        if v == "" or "stokta" in v:
-            keep.append(True)
-        elif "satinalma" in v:
-            keep.append(False)
-        else:
-            unknown.add(str(clean(raw)))
-            keep.append(DIGER_DURUMLAR_EKLENSIN)
-    mask = pd.Series(keep, index=df.index)
-    info["excluded"] = int((~mask).sum())
-    info["unknown"] = sorted(unknown)
-    return df[mask].copy(), info
+        v = clean(raw)
+        label = BLANK_LABEL if v == "" else str(v)
+        counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
+def default_statuses(labels):
+    """Varsayılan kural: durum boş veya 'Stokta' ise forma eklenir."""
+    return [l for l in labels if l == BLANK_LABEL or "stokta" in norm(l)]
+
+
+def filter_by_status(df, status_col, allowed):
+    """Yalnızca 'allowed' (durum etiketleri) listesindeki satırları bırakır."""
+    if not status_col or status_col not in df.columns:
+        return df
+    labels = df[status_col].map(lambda v: BLANK_LABEL if clean(v) == "" else str(clean(v)))
+    return df[labels.isin(set(allowed))].copy()

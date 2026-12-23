@@ -25,12 +25,12 @@ pytest tests        # isteğe bağlı: testler
 
 ## Özellikler
 - Hiçbir sütun eşleşmesi zorunlu değildir; eşleşmeyen alan boş kalır. Takım ID'si olmayan satırlar Form No veya Takım Adı ile gruplanır.
-- **Form No** kaynaktaki `Form No` sütunuyla otomatik eşleşir; eski `formid` başlığı da desteklenir. Şablonda yeri yoksa Takım ID'nin altına eklenir.
+- **Form No**, kaynaktaki başlık adına göre sütun harfinden bağımsız eşleşir; `formid` başlığı da desteklenir. Şablonda yeri yoksa Takım ID'nin altına eklenir.
 - Çıktı türü: **Excel** veya **PDF**; ayrıca tek dosya ya da her takım için ayrı dosya (ZIP).
 - Her sayfada **16 ürün** (ayarlanabilir); fazlası sonraki sayfaya geçer. Excel ve PDF aynı kuralı kullanır.
 - **Yetkili Kimlik** ve **Kaptan** malzeme listesinden alınır; yoksa arayüzdeki tabloya yazılır ve forma işlenir.
 - **Sıra No** 1, 2, 3... olarak yazılır; **Ürün Liste No** malzeme listesindeki **Talep ID** sütunundan alınır.
-- Durum filtresi açıktır (Boş/Stokta eklenir, Satın almada eklenmez); diğer durumlar varsayılan olarak eklenmez.
+- Durum filtresi açıktır; varsayılan olarak boş veya Stokta olanlar eklenir, diğer durumlar hariç tutulur.
 - Başlıklar benzerliğe göre önerilir; her eşleşme açılır listeden değiştirilebilir.
 - Takım ID'leri kaynak dosyadan aynen alınır (`5.0` gibi Excel sayıları `5` olarak yazılır).
 - Ürün Liste No eşleştirilmezse boş kalır; otomatik ID üretilmez.

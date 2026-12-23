@@ -1,5 +1,4 @@
 import hashlib
-import importlib
 import io
 
 import pandas as pd
@@ -8,76 +7,82 @@ from openpyxl import load_workbook
 
 import zimmet_core as zc
 
-# Streamlit may rerun this script while keeping an older imported module in memory.
-if "Form No" not in zc.FIELDS:
-    zc = importlib.reload(zc)
-
 st.set_page_config(page_title="Zimmet Hazırlama", page_icon="📋", layout="wide")
 st.title("📋 Zimmet Formu Hazırlama")
-st.caption("Malzeme Excel'ini ve zimmet şablonunu yükleyin; sütun eşleşmelerini kontrol edip takım bazında formları indirin.")
+st.caption("Malzeme listesini yükleyin; sütunlar başlıklarına göre eşleşir, takım bazında formları indirin.")
 
 # ------------------------------------------------------------------ 1. Dosyalar
 with st.sidebar:
-    st.header("1. Dosyaları yükleyin")
+    st.header("1. Malzeme listesini yükleyin")
     source_file = st.file_uploader("Malzeme listesi (.xlsx)", type=["xlsx"], key="source")
-    template_file = st.file_uploader("Zimmet şablonu (.xlsx)", type=["xlsx"], key="template")
     st.header("Seçenekler")
     fill_down = st.checkbox("Boş Takım ID hücrelerini üstteki değerle doldur", value=False,
                             help="Takım ID'si yalnızca grubun ilk satırına yazılmışsa işaretleyin.")
     output_type = st.radio("Çıktı türü", ["Excel", "PDF"], horizontal=True)
     output_mode = st.radio("Dosya düzeni", ["Tek dosya (her takım ayrı sayfa)", "Her takım ayrı dosya (ZIP)"])
+    with st.expander("Gelişmiş: farklı şablon kullan"):
+        custom_template = st.file_uploader("Zimmet şablonu (.xlsx)", type=["xlsx"], key="template")
+        st.caption("Boş bırakırsanız projeye gömülü zimmet şablonu kullanılır.")
 
 as_pdf_selected = output_type == "PDF"
 
-if not source_file or not template_file:
-    st.info("Başlamak için sol taraftan iki Excel dosyasını yükleyin.")
-    st.markdown("**İşleyiş:** Başlıkları otomatik tanı → eşleşmeleri kontrol et → takım formlarını indir.")
+if not source_file:
+    st.info("Başlamak için sol taraftan malzeme listesini yükleyin. Zimmet şablonu hazır; sayfa, başlık satırı ve "
+            "sütunlar başlıklarına göre otomatik bulunur.")
     st.stop()
 
-source_bytes, template_bytes = source_file.getvalue(), template_file.getvalue()
+source_bytes = source_file.getvalue()
+if custom_template:
+    template_bytes, template_name = custom_template.getvalue(), custom_template.name
+else:
+    template_bytes, _ = zc.load_builtin_template()
+    template_name = "gömülü şablon"
 try:
-    source_book = pd.ExcelFile(io.BytesIO(source_bytes))
     template_book = load_workbook(io.BytesIO(template_bytes))
+    source_book = pd.ExcelFile(io.BytesIO(source_bytes))
 except Exception as exc:
     st.error(f"Excel dosyası okunamadı: {exc}")
     st.stop()
-
-c1, c2 = st.columns(2)
-with c1:
-    source_sheet = st.selectbox("Malzeme listesi sayfası", source_book.sheet_names)
-    header_row = st.number_input("Başlık satırı", min_value=1, value=1, step=1)
-with c2:
-    template_sheet = st.selectbox("Zimmet şablonu sayfası", template_book.sheetnames)
-    st.caption("Bu dosyadaki form düzeni ve imza alanları korunur.")
+template_sheet = zc.TEMPLATE_SHEET if zc.TEMPLATE_SHEET in template_book.sheetnames and not custom_template \
+    else template_book.sheetnames[0]
+if custom_template and len(template_book.sheetnames) > 1:
+    template_sheet = st.sidebar.selectbox("Şablon sayfası", template_book.sheetnames)
 
 try:
-    df = pd.read_excel(io.BytesIO(source_bytes), sheet_name=source_sheet,
-                       header=int(header_row) - 1, dtype=object)
+    df, src = zc.load_source(source_bytes)
 except Exception as exc:
     st.error(f"Malzeme listesi okunamadı: {exc}")
     st.stop()
-df = df.dropna(how="all")
+with st.expander(f"Bulunan sayfa: {src['sheet']} · başlık satırı: {src['header_row']}  (değiştirmek için tıklayın)"):
+    manual = st.checkbox("Sayfa ve başlık satırını elle seç")
+    if manual:
+        m1, m2 = st.columns(2)
+        sheet_choice = m1.selectbox("Malzeme listesi sayfası", source_book.sheet_names,
+                                    index=source_book.sheet_names.index(src["sheet"]))
+        row_choice = m2.number_input("Başlık satırı", min_value=1, value=int(src["header_row"]), step=1)
+        df, src = zc.load_source(source_bytes, sheet_choice, row_choice)
+source_sheet, header_row = src["sheet"], src["header_row"]
 if df.empty:
     st.warning("Seçilen sayfada veri bulunamadı.")
     st.stop()
 
 # ------------------------------------------------------------ 2. Sütun eşleştirme
-st.subheader("2. Sütun eşleşmelerini kontrol edin")
-st.write("Başlık benzerliğine göre öneriler hazırlandı. Her alanı açılır listeden değiştirebilirsiniz. "
-         "**Ürün Liste No** alanı malzeme listesindeki **Talep ID** sütunundan alınır.")
+st.subheader("2. Sütun eşleşmeleri (başlıklara göre otomatik)")
 suggestions = zc.suggest_mapping(df.columns)
 options = ["— Eşleştirme yok —"] + list(df.columns)
 mapping = {}
-cols = st.columns(2)
-for i, field in enumerate(zc.FIELDS):
-    score, suggestion = suggestions[field]
-    default = options.index(suggestion) if suggestion in options else 0
-    with cols[i % 2]:
-        chosen = st.selectbox(
-            field, options, index=default, key=f"map_{source_sheet}_{field}",
-            help=f"Otomatik eşleşme güveni: %{round(score * 100)}")
-    mapping[field] = None if chosen == options[0] else chosen
-
+with st.expander("Eşleşmeleri gör / değiştir", expanded=False):
+    cols = st.columns(2)
+    for i, field in enumerate(zc.FIELDS):
+        score, suggestion = suggestions[field]
+        default = options.index(suggestion) if suggestion in options else 0
+        with cols[i % 2]:
+            chosen = st.selectbox(field, options, index=default, key=f"map_{source_sheet}_{header_row}_{field}",
+                                  help=f"Otomatik eşleşme güveni: %{round(score * 100)}")
+        mapping[field] = None if chosen == options[0] else chosen
+st.dataframe(pd.DataFrame([{"Alan": f, "Excel sütun adı": mapping[f] or "—",
+                            "Excel sütunu": src["letters"].get(mapping[f], "") if mapping[f] else ""}
+                           for f in zc.FIELDS]), hide_index=True, width="stretch")
 if len({v for v in mapping.values() if v}) < len([v for v in mapping.values() if v]):
     st.warning("Aynı Excel sütunu birden fazla alana eşleştirilmiş; lütfen kontrol edin.")
 
@@ -88,7 +93,7 @@ with st.expander("Şablon yerleşimi (gelişmiş)"):
         st.caption("Şablondaki başlıklardan otomatik tahmin edildi; gerekirse değiştirin.")
     else:
         st.caption("Şablonda başlık bulunamadı; varsayılan yerleşim kullanılıyor (ürün satırları 9-24).")
-    key = f"{template_file.name}_{template_sheet}"
+    key = f"{template_name}_{template_sheet}"
     l1, l2, l3 = st.columns(3)
     layout["team_name_cell"] = l1.text_input("Takım adı hücresi", layout["team_name_cell"], key=f"a_{key}")
     layout["team_id_cell"] = l2.text_input("Takım ID hücresi", layout["team_id_cell"], key=f"b_{key}")
@@ -118,14 +123,20 @@ if layout_errors:
 
 # ------------------------------------------------------------ 3. Önizleme
 df = zc.prepare_frame(df, mapping["Takım ID"], fill_down, mapping["Form No"], mapping["Takım Adı"])
-df, status_info = zc.filter_by_status(df, mapping.get("Durum"))
+
+total_rows = len(df)
 if mapping.get("Durum"):
-    st.info(f"Durum filtresi: {status_info['excluded']} satır forma eklenmedi "
-            "(Durum boş veya 'Stokta' olanlar eklenir, 'Satın almada' olanlar eklenmez).")
-if status_info["unknown"]:
-    st.warning("Tanınmayan durum değerleri bulundu: " + ", ".join(status_info["unknown"])
-               + ". Bu satırların eklenip eklenmeyeceği zimmet_core.py içindeki "
-                 "DIGER_DURUMLAR_EKLENSIN sabitine bağlıdır.")
+    counts = zc.status_counts(df, mapping["Durum"])
+    with st.expander("Durum filtresi (varsayılan: Boş ve Stokta olanlar forma eklenir)"):
+        allowed = st.multiselect("Forma eklenecek durumlar", list(counts),
+                                 default=zc.default_statuses(counts), key=f"status_{source_sheet}_{header_row}",
+                                 format_func=lambda k: f"{k} ({counts[k]} satır)")
+    df = zc.filter_by_status(df, mapping["Durum"], allowed)
+    st.info(f"Durum filtresi: {total_rows - len(df)} satır forma eklenmedi, {len(df)} satır kaldı. "
+            "Durum dağılımı: " + ", ".join(f"{k}: {v}" for k, v in counts.items()))
+    if df.empty:
+        st.warning("Seçili durumlarda satır yok. Yukarıdaki 'Durum filtresi' bölümünden eklenecek durumları seçin.")
+        st.stop()
 groups = list(df.groupby("_team_id", sort=False))
 if not groups:
     st.warning("Seçilen sayfada veri bulunamadı.")
@@ -190,7 +201,7 @@ st.subheader("4. Zimmet formlarını oluşturun")
 as_zip = output_mode.startswith("Her takım")
 as_pdf = output_type == "PDF"
 signature = hashlib.sha256(repr((source_bytes, template_bytes, source_sheet, header_row, template_sheet,
-                                 sorted(mapping.items(), key=lambda x: x[0]),
+                                 sorted(mapping.items(), key=lambda x: x[0]), sorted(allowed) if mapping.get("Durum") else None,
                                  sorted((k, str(v)) for k, v in layout.items()),
                                  fill_down, as_zip, as_pdf, sorted(overrides.items()))).encode()).hexdigest()
 

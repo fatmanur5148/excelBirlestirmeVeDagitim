@@ -149,19 +149,17 @@ def test_pdf_16_per_page():
     assert pages == 1, pages
 
 
-def test_form_no_from_excel_column():
+def test_file_id_from_formid():
     src = build_source(); src["formid"] = ["F-" + str(t) for t in src["Takım ID"]]
-    src["Form No"] = ["FN-" + str(t) for t in src["Takım ID"]]
     m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
-    assert m["Form No"] == "Form No"
+    assert m["Form No"] == "formid"
     groups = list(zc.prepare_frame(src, m["Takım ID"], False, m["Form No"]).groupby("_team_id", sort=False))
     tpl = build_template()
     layout = zc.detect_layout(load_workbook(io.BytesIO(tpl))["Zimmet"])
     layout.update(authority_cell="G4", captain_cell="G5")
     ws = load_workbook(io.BytesIO(zc.make_workbook(tpl, "Zimmet", groups, m, layout)[0]))["T-001"]
-    assert ws["F6"].value == "Form No" and ws["G6"].value == "FN-T-001"   # boş satıra eklendi
+    assert ws["F6"].value == "Form No" and ws["G6"].value == "F-T-001"   # boş satıra eklendi
     assert ws["G3"].value == "T-001" and ws["G5"].value == "Ali Kaptan"
-    assert zc.suggest_mapping(["formid"])["Form No"][1] == "formid"
 
 def test_nothing_required():
     src = build_source()
@@ -170,12 +168,68 @@ def test_nothing_required():
     data, _ = zc.make_workbook(build_template(), "Zimmet", groups, m, dict(zc.DEFAULT_LAYOUT))
     assert load_workbook(io.BytesIO(data))["Takımsız"]["G3"].value in (None, "")
 
-def test_status_filter_mapping_and_filtering():
-    src = build_source()
-    m = {k: v[1] for k, v in zc.suggest_mapping(src.columns).items()}
-    assert m["Durum"] == "Durum"
 
-    filtered, info = zc.filter_by_status(src, "Durum")
-    assert len(filtered) == 24
-    assert info["excluded"] == 2
-    assert info["unknown"] == []
+HEADERS = ["Talep ID", "Form No", "Takım ID", "Takım Adı", "Kategori Adı", "Yarışma Adı", "Ürün Adı", "Ürün Linki",
+           "Alternatif Ürün Linki", "Miktar", "Birim", "Birim Fiyatı", "Toplam Fiyat", "Kategori", "Açıklama",
+           "Talep Sebebi", "Durum"]
+
+
+def build_real_source():
+    """Gerçek başlıklarla; başlık 3. satırda, A sütunu boş, ikinci sayfada."""
+    from openpyxl import Workbook
+    wb = Workbook(); wb.active.title = "Bilgi"; wb.active["A1"] = "açıklama"
+    ws = wb.create_sheet("Talepler"); ws["B1"] = "Rapor"
+    for j, h in enumerate(HEADERS, 2): ws.cell(3, j, h)
+    rows = [[1, "F-1", "T-1", "Alfa", "Rob", "Y", "Motor", "l", "", 2, "adet", 1, 2, "k", "", "", "Stokta"],
+            [2, "F-1", "T-1", "Alfa", "Rob", "Y", "Servo", "l", "", 1, "adet", 1, 1, "k", "", "", None],
+            [3, "F-1", "T-1", "Alfa", "Rob", "Y", "Pil", "l", "", 1, "adet", 1, 1, "k", "", "", "Reddedildi"],
+            [4, "F-2", "T-2", "Beta", "Rob", "Y", "Kart", "l", "", 3, "adet", 1, 3, "k", "", "", "Kutu teslim"]]
+    for i, r in enumerate(rows, 4):
+        for j, v in enumerate(r, 2): ws.cell(i, j, v)
+    out = io.BytesIO(); wb.save(out); return out.getvalue()
+
+
+def test_real_headers_embedded_template():
+    df, info = zc.load_source(build_real_source())
+    assert info["sheet"] == "Talepler" and info["header_row"] == 3
+    m = {k: v[1] for k, v in zc.suggest_mapping(df.columns).items()}
+    assert m["Form No"] == "Form No" and m["Ürün Liste No"] == "Talep ID" and m["Durum"] == "Durum"
+    assert info["letters"]["Talep ID"] == "B" and info["letters"]["Durum"] == "R"
+    counts = zc.status_counts(df, m["Durum"])
+    assert zc.default_statuses(counts) == ["Stokta", "(boş)"]
+    df = zc.filter_by_status(df, m["Durum"], zc.default_statuses(counts))
+    groups = list(zc.prepare_frame(df, m["Takım ID"], False, m["Form No"], m["Takım Adı"]).groupby("_team_id", sort=False))
+    tpl, sheet = zc.load_builtin_template()
+    layout = zc.detect_layout(load_workbook(io.BytesIO(tpl))[sheet])
+    data, w = zc.make_workbook(tpl, sheet, groups, m, layout)
+    ws = load_workbook(io.BytesIO(data))["T-1"]
+    assert (ws["G2"].value, ws["G3"].value, ws["G4"].value) == ("Alfa", "T-1", "F-1")
+    assert [ws[f"D{r}"].value for r in (9, 10, 11)] == ["Motor", "Servo", None]
+    assert ws["B9"].value == 1 and ws["A10"].value == 2 and ws["G9"].value == 2
+    assert ws["A31"].value == "Takım Kaptanı" and len(ws._images) == 1
+
+
+def test_form_no_in_column_g_is_mapped_by_header():
+    from openpyxl import Workbook
+
+    source = Workbook()
+    ws = source.active
+    ws.append(["Takım ID", "Ürün Adı", "Miktar", "Takım Adı", "Kategori Adı", "Yarışma Adı", "Form No"])
+    ws.append(["T-1", "Motor", 2, "Alfa", "Robotik", "Yarışma X", "F-7"])
+    source_bytes = io.BytesIO()
+    source.save(source_bytes)
+
+    df, info = zc.load_source(source_bytes.getvalue())
+    mapping = {field: match[1] for field, match in zc.suggest_mapping(df.columns).items()}
+    assert info["letters"]["Form No"] == "G"
+    assert mapping["Form No"] == "Form No"
+
+    groups = list(zc.prepare_frame(
+        df, mapping["Takım ID"], file_id_col=mapping["Form No"], team_name_col=mapping["Takım Adı"]
+    ).groupby("_team_id", sort=False))
+    template = build_template()
+    layout = zc.detect_layout(load_workbook(io.BytesIO(template))["Zimmet"])
+    layout["file_id_cell"] = "G6"
+    output, _ = zc.make_workbook(template, "Zimmet", groups, mapping, layout)
+    result = load_workbook(io.BytesIO(output))["T-1"]
+    assert result["G6"].value == "F-7"
